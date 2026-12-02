@@ -19,6 +19,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Model catalog and qualification (`hivesos/catalog.py`): normalizer, pagination with loop and page guards, latest by release time and never by version text, four separate standings (discovered, available, qualified, active), the 100% required-eval gate with a quality-regression veto, and role selection that blocks instead of falling back to another family or effort. Session lock (`hivesos/session.py`): bound models and efforts, refused silent changes, substitutions that need a reason and a judge verdict, immutable requirements hash, atomic file. Inputs to RT-01 to RT-03.
 - One version source (`VERSION`) with `tests/test_version.py` checking the spec header, `CITATION.cff` and the changelog heading.
 - Pull request disclosure of model, harness, plugins and the real problem hit, and a search for existing pull requests.
+- Amendment 4 to the specification: HivesOS runs on macOS, Linux and Windows (section 4.1): argument lists and never a shell, one platform adapter for process-tree control, UTF-8 with LF, platform case rules, per-platform qualification with `BLOCKED` where unverified, and a receipt that claims only the platforms that passed. Runtime eval RT-26.
 - Governance: a benevolent-dictator model in `GOVERNANCE.md`. Only the project lead merges, and agents propose.
 - License: code under AGPL-3.0-or-later and the specification and documentation under CC BY-SA 4.0, with sharing-back and attribution terms in `NOTICE`. Every Python file carries an SPDX header.
 - Runnable quickstart `examples/lease_demo.py`.
@@ -27,4 +28,4 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Not yet implemented
 
-Model discovery and qualification, provider adapters, the broker and scheduler, the audit, eval and judge loop, release receipts, and all 25 runtime acceptance evals. See [docs/plans](docs/plans/2026-12-02-implementation-plan.md).
+Model discovery and qualification, provider adapters, the broker and scheduler, the audit, eval and judge loop, release receipts, and all 26 runtime acceptance evals. See [docs/plans](docs/plans/2026-12-02-implementation-plan.md).

@@ -1,6 +1,6 @@
 # HivesOS implementation plan
 
-Date: 2026-12-02. Source of truth: [HIVESOS.md](../../HIVESOS.md) v1.0.0. This plan changes nothing in the spec. The exceptions are Amendment 1 (numerical analysis from executed code), Amendment 2 (no guessing, and live official API documentation) and Amendment 3 (mandatory security review, and a scan before any change), applied on 2026-12-02 at the owner's direction and recorded in Appendix B of the spec. None has had an audit round yet. Where the spec is silent or inconsistent, the plan records a finding and the resolution, and the spec owner decides.
+Date: 2026-12-02. Source of truth: [HIVESOS.md](../../HIVESOS.md) v1.0.0. This plan changes nothing in the spec. The exceptions are Amendment 1 (numerical analysis from executed code), Amendment 2 (no guessing, and live official API documentation) and Amendment 3 (mandatory security review, and a scan before any change) and Amendment 4 (macOS, Linux and Windows), applied on 2026-12-02 at the owner's direction and recorded in Appendix B of the spec. None has had an audit round yet. Where the spec is silent or inconsistent, the plan records a finding and the resolution, and the spec owner decides.
 
 ## 1. Status vocabulary
 
@@ -13,7 +13,7 @@ Every result is reported at exactly one level. Nothing is promoted without evide
 | LIVE_PASS | Passed against an authenticated installed client (spec section 13 step 2) |
 | BLOCKED | Cannot run until a named external condition is met |
 
-The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgement) for all 25 runtime evals. FAKE_PASS alone never counts as release evidence.
+The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgement) for all 26 runtime evals. FAKE_PASS alone never counts as release evidence.
 
 ## 2. Build constraints
 
@@ -44,11 +44,11 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | S1 | Read-only inventory and dry-run discovery tool | RT-01, RT-02 |
 | S2 | JSON schemas, validator, SQLite WAL state store, append-only event log, leases with fencing tokens and idempotency keys | RT-04, RT-05, RT-08, RT-10, RT-11, RT-18 |
 | S3 | Registry and timeout policy generated from the spec, model catalog normalizer, qualification cache, session lock, atomic agent generation | RT-01, RT-02, RT-03, RT-15 |
-| S4 | Broker and scheduler, Claude and Codex adapters (fake and real argv builders), computer-use adapter interface | RT-04, RT-05, RT-06, RT-07, RT-17, RT-23 |
+| S4 | Broker and scheduler, Claude and Codex adapters (fake and real argv builders), computer-use adapter interface, the platform adapter for process-tree control | RT-04, RT-05, RT-06, RT-07, RT-17, RT-23, RT-26 |
 | S5 | Timeout budgets, health states, crash reconciliation, isolation | RT-07, RT-08, RT-18, RT-19 |
 | S6 | Audit, eval and judge loop, evidence manifest, release receipt, security triggers, scan record check | RT-09, RT-10, RT-11, RT-12, RT-13, RT-20, RT-21, RT-22, RT-24, RT-25 |
 | S7 | Content and computer-use profiles | RT-14, RT-15, RT-16 |
-| S8 | Fixture runner for RT-01 to RT-25 with fake adapters, plus adversarial tests | All, at FAKE_PASS |
+| S8 | Fixture runner for RT-01 to RT-26 with fake adapters, plus adversarial tests | All, at FAKE_PASS |
 | S9 | Authenticated canaries and cutover | All, at LIVE_PASS; cutover only on owner authorization |
 | S10 | One-line Claude Code skill install with instructions on GitHub, built after all other stages. The install mechanism is checked against the live official Claude Code documentation first | None (packaging) |
 | S11 | Rust implementation of the scripts, after 1.0.0, for speed and resource use. It reads the same files and state and passes the same conformance tests | The same runtime evals |
@@ -66,6 +66,7 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | RT-23 | Local stand-in documentation server | Yes, plus a live read of the official pages | Official documentation is read live, never from memory |
 | RT-24 | Seeded diffs and a fake `security-auditor` | Yes, for the model identity check | Trigger matching is code, so the whole eval runs without a model except the review itself |
 | RT-25 | Seeded worker diffs and scan records | No | Fully deterministic: hashes, search counts and the reach-list comparison are code |
+| RT-26 | Stub tools and stub process trees, run once per OS | No | Needs a run on each of macOS, Linux and Windows. A platform that was not run is NOT_RUN. CI covers the stubs, the owner's hosts cover the real tools |
 
 ## 6. Audit gates
 
@@ -85,7 +86,7 @@ Nothing outside this repository changes before cutover, so rollback before cutov
 
 ## 9. Stage status
 
-Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-01 to RT-25 all remain NOT_RUN until the broker (S4) and the fixture runner (S8) exist.
+Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-01 to RT-26 all remain NOT_RUN until the broker (S4) and the fixture runner (S8) exist.
 
 | Stage | State | Evidence |
 |---|---|---|

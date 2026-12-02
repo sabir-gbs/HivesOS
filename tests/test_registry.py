@@ -108,7 +108,7 @@ class SpecTraceabilityTests(unittest.TestCase):
     def test_every_runtime_eval_is_traced_and_every_trace_resolves(self) -> None:
         defined = set(re.findall(r"^\| (RT-\d\d) \|", SPEC, re.M))
         self.assertEqual(defined, set(re.findall(r"RT-\d\d", self.TRACE)))
-        self.assertEqual(len(defined), 25)
+        self.assertEqual(len(defined), 26)
 
     def test_numerical_requirement_maps_to_rt21(self) -> None:
         row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-11"))
@@ -129,6 +129,17 @@ class SpecTraceabilityTests(unittest.TestCase):
     def test_scan_requirement_maps_to_rt25(self) -> None:
         row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-15"))
         self.assertIn("RT-25", row)
+
+    def test_platform_requirement_maps_to_rt26(self) -> None:
+        row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-16"))
+        self.assertIn("RT-26", row)
+
+    def test_spec_requires_support_for_macos_linux_and_windows(self) -> None:
+        sec = SPEC.split("### 4.1 Platform support")[1].split("## 5. ")[0]
+        for needle in ("macOS, Linux and Windows", "`BLOCKED`", "Launch without a shell", "confirmed termination",
+                       "LF", "case rules", "not by calling platform tools", "platforms on which"):
+            self.assertIn(needle, sec)
+        self.assertIn("the platforms on which the mandatory evals passed", SPEC)
 
     def test_spec_makes_security_review_mandatory_for_sensitive_changes(self) -> None:
         sec = SPEC.split("### 7.5 Security review")[1].split("### 7.6 ")[0]

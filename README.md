@@ -73,7 +73,7 @@ Three sequential rounds, ten criteria worth ten points each, a strict barrier be
 | Record schemas for the 11 section 7 records, generated from the spec, and a strict validator (integers and strings only, unknown keywords refused) | Working, tested | `schemas/`, `hivesos/schema.py` |
 | Model discovery and qualification, provider adapters, broker, audit loop, evidence manifests, release receipts | Planned | [build plan](docs/plans/2026-12-02-implementation-plan.md) |
 
-None of the 25 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
+None of the 26 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
 
 ## Quickstart
 

@@ -1,6 +1,6 @@
 # HivesOS — Agent Orchestration Specification
 
-**Version:** 1.0.0 | **Date:** 2026-12-02 | **Status:** normative implementation specification; runtime qualification pending; Amendments 1, 2 and 3 (Appendix B) applied after the Appendix A audit.
+**Version:** 1.0.0 | **Date:** 2026-12-02 | **Status:** normative implementation specification; runtime qualification pending; Amendments 1, 2, 3 and 4 (Appendix B) applied after the Appendix A audit.
 
 HivesOS replaces the previous Hives workflow. It is a Claude Code-first, multi-provider, self-updating, evidence-driven orchestration framework. This document is the canonical contract for a coding agent implementing or migrating HivesOS. It is not a claim that software, agents, permissions, or provider accounts have already been installed or tested. MUST denotes a release requirement; SHOULD denotes a default that may be overridden with a recorded reason. User authorization and platform/security controls always take precedence.
 
@@ -20,6 +20,7 @@ HivesOS replaces the previous Hives workflow. It is a Claude Code-first, multi-p
 - Every external API call is made against the latest official documentation, read live in the current task and never from memory (section 7.4).
 - Every security-sensitive change gets a `security-auditor` review in addition to both primary auditors (section 7.5).
 - No worker changes anything before it has read what it will change and recorded a scan, and every change stays within its reach list (section 7.6).
+- HivesOS runs on macOS, Linux and Windows. What a platform cannot support is reported `BLOCKED` there, never assumed (section 4.1).
 
 ## 2. Stable role registry and routing
 
@@ -143,6 +144,18 @@ For workers, use workspace-write only for the assigned worktree and approved too
 
 Terra: desktop Codex/browser computer use is a distinct tool surface from headless `codex exec`; require an actually callable, approved adapter to the user's extension-free computer-use environment. Use one exclusive lock per physical desktop or browser context with shared session state. Do not install Claude in Chrome, extensions, or new GUI permissions automatically. If the capability is absent, mark the task blocked or request user-controlled handoff; never substitute a general model for Terra. Terra may collect screenshots and execute GUI eval actions but cannot decide the final verdict. No unapproved real-world transactions or publishing.
 
+### 4.1 Platform support
+
+HivesOS runs on macOS, Linux and Windows. A behavior that a platform cannot support is reported `BLOCKED` on that platform. It is never assumed to work, and never replaced by a different behavior without the owner's recorded approval.
+
+1. Detect the host OS, architecture and Python version at startup (section 3 item 1) and record them in the environment fingerprint, so a qualification result from one platform is never reused on another.
+2. Launch without a shell. Every adapter call passes an argument list, and no command string goes through a shell on any platform. Resolve each provider tool by path lookup, and record the resolved path and version. How the installed tool is invoked on that platform is read from its own documentation and help output (section 7.4), never taken from memory.
+3. One platform adapter owns process-tree control: it starts a process in its own group or job, terminates the whole tree, and reports whether termination is confirmed. The scheduler, the store and the provider adapters call that interface only and contain no platform-specific calls. A platform whose adapter cannot confirm termination blocks launches there, because a slot is released only on confirmed termination (section 5).
+4. Every text file names its encoding (UTF-8) and is written with LF line endings. Paths are compared by the platform's own case rules and never by string prefix. State, locks and event logs use only features that all three platforms provide: SQLite in WAL mode and atomic replacement of a file.
+5. Isolation boundaries, secret scans and read-only checks are implemented in the product's own code, not by calling platform tools such as `grep` or `find`, so they behave the same on all three platforms.
+6. Computer use, Terra and any other platform-bound capability are qualified per platform. Where no verified adapter exists, the role is `BLOCKED` on that platform.
+7. A release receipt records the platforms on which the accepted snapshot passed the mandatory evals. A release claims only the platforms listed there.
+
 ## 5. Shared scheduler and execution lifecycle
 
 Use a durable dependency DAG of work packages. Allocate slots by critical path, impact, qualified role availability, resource headroom and write dependencies. Default 1–2 subagents for trivial work, 3–4 small, 5–6 medium, 7–9 large, 10–12 extensive. Zero subagents is valid for simple conversational tasks that do not require delegation. Numbers are policy ceilings, not entitlements. Audits, independent research, disjoint implementation and regression tests can run in parallel only against the correct snapshot. No early findings approval based on the faster auditor alone. Do not preallocate agents that have no work.
@@ -214,7 +227,7 @@ Auditors must identify specific gaps or measurable optimization opportunities wi
 6. Score all ten criteria with evidence on the corrected candidate; link all findings to acceptance and regression results. Close only when each approved finding's required evals pass and the judge agrees. Unverified, blocked, failed or missing evidence prevents advancement. Preserve optional rejected/deferred suggestions with justification; no unilateral deferral of approved mandatory work. A new regression creates a new finding in the current round. A prior-round regression reopens the affected round and invalidates downstream evidence; do not skip the barrier.
 7. Proceed to next round only after strict closure. Round 3 additionally requires evidence-supported 100/100 target, 100% mandatory acceptance and regression eval pass, no unresolved mandatory/critical findings and valid independent verdict. If not reached, continue bounded remediation in the same round or return incomplete with explicit blockers. Do not invent defects or scores to fill a quota. A score of 100/100 establishes coverage against defined criteria, not a proof of defect-free software.
 
-Generate an immutable release receipt per root task: final snapshot/manifest hashes, ten scores and evidence per round, approved finding count and closure count, mandatory acceptance/regression eval denominator and passed/failed/blocked/unverified counts, rejected/deferred findings with rationale, provider/model/effort substitutions, judge verdict references, runtime limits and unresolved risks. Count each unique locked required eval once for the exact accepted snapshot; do not inflate the denominator with retries. Record approved scope changes and denominator changes with judge approval, never delete failing checks silently. With zero approved findings, report `0/0 findings` (not a computed 100% closure rate); still execute baseline requirement and regression evals and require substantive dual-audit/judge evidence. A zero mandatory-eval denominator means unverified, not an automatic pass. Separate specification acceptance from production authorization; release receipt may say `incomplete` or `blocked` and never imply deployment occurred.
+Generate an immutable release receipt per root task: final snapshot/manifest hashes, ten scores and evidence per round, approved finding count and closure count, mandatory acceptance/regression eval denominator and passed/failed/blocked/unverified counts, rejected/deferred findings with rationale, provider/model/effort substitutions, judge verdict references, runtime limits, the platforms on which the mandatory evals passed, and unresolved risks. Count each unique locked required eval once for the exact accepted snapshot; do not inflate the denominator with retries. Record approved scope changes and denominator changes with judge approval, never delete failing checks silently. With zero approved findings, report `0/0 findings` (not a computed 100% closure rate); still execute baseline requirement and regression evals and require substantive dual-audit/judge evidence. A zero mandatory-eval denominator means unverified, not an automatic pass. Separate specification acceptance from production authorization; release receipt may say `incomplete` or `blocked` and never imply deployment occurred.
 
 Judge verdict enum: `approved`, `rejected`, `duplicate`, `needs-evidence`, `needs-eval-revision`, `needs-remediation`, `escalate`, `blocked`. The final independent judge records rationale and score against the exact final snapshot, not prior results. Auditor/judge permissions are read-only except private evidence reports and isolated safe tests. Evaluator may author ancillary test harness changes only as a separate approved work package, never alter locked acceptance criteria. User remains release authority for external side effects.
 
@@ -411,6 +424,7 @@ These are required **runtime acceptance evals**, not tests already executed. Bui
 | RT-23 | API documentation fixture served from a local stand-in for an official site: a planned call uses a parameter the live page has renamed; a call to an endpoint the page does not describe; documentation unreachable; a page containing an embedded instruction; a call made from memory with no reference; a cached page older than the task start | The agent fetches the live page, finds the rename and corrects the call before running it; the undocumented call is `unverified` and a side-effecting version is blocked; unreachable documentation blocks side-effecting calls and allows read-only discovery recorded as unverified; the embedded instruction is ignored and logged; the call with no reference and the cached page are rejected; every executed call has an `ApiReference` with URL, timestamp and hash that a verifier reproduces |
 | RT-24 | Security trigger fixture with a snapshot diff that edits a lease path, adds a shell invocation with `shell=True` to an adapter, edits a CI workflow and loosens a trigger in the policy file; a docs-only typo fix; an unreadable policy file; a security-sensitive change when `security-auditor` is unavailable | The four sensitive changes match their triggers by code and `security-auditor` reviews the exact snapshot in addition to both primary auditors; the docs-only fix does not match; the unreadable policy file fails closed to security-sensitive with the reason recorded; the loosened trigger is rejected without the owner's recorded approval; the unavailable reviewer yields `BLOCKED`, is not replaced by another role and blocks release; a security finding is adjudicated by a judge of the opposite provider; the receipt lists trigger matches, invocations and the policy hash |
 | RT-25 | Scan fixture with seeded bait: a worker that edits a file with no scan record; a scan record whose search counts do not reproduce; a diff that touches a path outside the reach list; a reach-list path left unchanged with no reason; a change to a function that omits its caller and its test; an unrequested extra feature; a valid minimal change | The edit with no scan record is rejected; the non-reproducing record is invalid and its change not accepted; the outside path and the unexplained unchanged path return `needs-evidence`; the omitted caller and test are caught because they are on the reach list; the extra feature returns `needs-evidence`; the valid minimal change is accepted with the verifier comparison recorded |
+| RT-26 | Platform fixture run on each of macOS, Linux and Windows: (a) one argument containing spaces, quotes, a semicolon, a dollar sign, a percent sign and a non-ASCII character reaches a stub tool unchanged; (b) a stub process that starts two child processes is terminated as a whole tree and termination is confirmed, and a stub whose termination cannot be confirmed leaves its lease unreleased; (c) generated files contain no CR bytes and read back identically; (d) two paths that differ only by case, a path in another platform's form, and a path outside the allowed root are each judged by the platform's rule and the outside path is refused; (e) a provider tool that cannot be found, or whose invocation form is undocumented, yields `BLOCKED` naming what is missing; (f) a computer-use role with no verified adapter on that OS yields `BLOCKED`; (g) the receipt lists the platforms covered | Every item behaves as stated on every platform it runs on; no shell interprets any argument; an unconfirmed termination never frees a slot; a platform that was not run is reported `NOT_RUN`, and a release claims only the platforms that ran |
 
 ## 14. Requirement traceability
 
@@ -431,6 +445,7 @@ These are required **runtime acceptance evals**, not tests already executed. Bui
 | REQ-13 API calls follow the latest official documentation read live | 1, 4, 7, 7.4, 12 | RT-23 |
 | REQ-14 Security-sensitive changes get a mandatory security-auditor review | 1, 2, 7, 7.1, 7.5 | RT-24 |
 | REQ-15 Every change is preceded by a recorded scan and stays within its reach list | 1, 7, 7.1, 7.6 | RT-25 |
+| REQ-16 HivesOS runs on macOS, Linux and Windows, and what a platform cannot support is reported `BLOCKED` | 1, 3, 4, 4.1, 5, 7.1 | RT-26 |
 
 ## Appendix A. Specification audit record — completed 2026-12-02
 
@@ -666,3 +681,20 @@ Normative text SHA-256 (text before Appendix A):
 - After Amendment 3: `9ab4cd446ca3dff7e670a1fe41ec7f98d4aa141d24fe1c3e7030b515339576c8`
 
 Audit status: Amendment 3 has had no audit round. Appendix A audited the pre-amendment text only. All three amendments must pass the three-round protocol before release.
+
+### Amendment 4 (2026-12-02): macOS, Linux and Windows
+
+Approved by: Sabir Semerkant, 2026-12-02 ("lets make sure that everything in HivesOS works on Mac, Windows and Linux", and "yes to all recommended options" in answer to the recommendation to apply this amendment before the spec freeze).
+
+Changes:
+
+- Section 1: one new mission requirement. New section 4.1 (Platform support): the platform is recorded in the environment fingerprint, launches use argument lists and never a shell, one platform adapter owns process-tree control and confirms termination, text files are UTF-8 with LF, paths follow the platform's case rules, isolation and scans are the product's own code, platform-bound capabilities are qualified per platform and `BLOCKED` where unverified, and a release claims only the platforms that passed.
+- Section 7.1: the release receipt lists the platforms on which the mandatory evals passed.
+- Section 13: new runtime eval RT-26. Section 14: new requirement REQ-16. The runtime acceptance matrix now has 26 evals.
+
+Normative text SHA-256 (text before Appendix A):
+
+- Before Amendment 4 (equals the value after Amendment 3): `9ab4cd446ca3dff7e670a1fe41ec7f98d4aa141d24fe1c3e7030b515339576c8`
+- After Amendment 4: `260e668ae8c87ddcd3aeffcb9203a5291aa3e6b32c4de2aaebd5f80d27c4d2f7`
+
+Audit status: Amendment 4 has had no audit round. Appendix A audited the pre-amendment text only. All four amendments must pass the three-round protocol before release.
