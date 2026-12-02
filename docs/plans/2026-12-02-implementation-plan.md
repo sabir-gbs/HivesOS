@@ -22,6 +22,7 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 - Every high-risk review call by a Claude or Codex auditor needs the owner's one-call confirmation, bound to one provider and the reviewed artifact hashes, used once. Requests are batched at round boundaries.
 - Concurrency stays at or below the stricter of the spec ceiling (12) and the legacy Hives ceiling (10) until cutover.
 - Core runtime uses the Python standard library only (Python 3.15), JSON for machine-readable files, and `unittest`. No third-party packages. This departs from the suggested `.yaml` layout in spec section 11 because the standard library has no YAML parser, and the layout is marked as a suggestion.
+- Version 1 is Python only, for maximum portability. A later Rust version reads the same generated files and state and must pass the same tests. No speed, CPU, GPU or memory claim is made until it is measured, and GPU use is not yet part of the specification.
 - Private inventory of the owner's existing configuration stays outside this repository.
 
 ## 3. Spec findings recorded before implementation
@@ -48,6 +49,8 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | S7 | Content and computer-use profiles | RT-14, RT-15, RT-16 |
 | S8 | Fixture runner for RT-01 to RT-23 with fake adapters, plus adversarial tests | All, at FAKE_PASS |
 | S9 | Authenticated canaries and cutover | All, at LIVE_PASS; cutover only on owner authorization |
+| S10 | One-line Claude Code skill install with instructions on GitHub, built after all other stages. The install mechanism is checked against the live official Claude Code documentation first | None (packaging) |
+| S11 | Rust implementation of the scripts, after 1.0.0, for speed and resource use. It reads the same files and state and passes the same conformance tests | The same runtime evals |
 
 ## 5. Runtime eval readiness
 
@@ -92,3 +95,11 @@ Store rules covered by component tests (inputs to RT-04, RT-05, RT-08, RT-18): r
 
 Known store limits: one broker per machine (quarantine is keyed to the broker session), a single FIFO queue across roots, no hash chain on events, a denied request keeps its denial for the same attempt number so a retry needs a new attempt. Static typing is not checked: `mypy` is not installed here.
 
+## 10. Release sequence
+
+1. Every stage through S9 is complete, and every runtime eval has LIVE_PASS evidence or an owner-acknowledged BLOCKED.
+2. HivesOS audits its own repository through the three-round protocol, and the release receipt is saved.
+3. The one-line skill install (S10) is built and its instructions are on GitHub.
+4. The project lead merges the implementation branch into `main` through a pull request.
+5. The project lead tags `v1.0.0` and publishes the GitHub release, with notes taken from `CHANGELOG.md`. Version 1.0.0 is the Python implementation. The Rust version (S11) follows later.
+6. The announcement and launch package follows the release. Nothing is posted without the project lead's authorization.

@@ -97,7 +97,7 @@ python3 -m hivesos.specgen --check           # confirm generated files match the
 
 ## Roadmap
 
-Built in the order the specification defines: inventory and discovery, schemas and state store, qualification and generated registry, broker and adapters, timeouts and recovery, the audit loop, content and computer-use profiles, the runtime evals, then authenticated canaries. 1.0.0 ships when HivesOS has audited its own repository and the runtime evals pass. Current status per stage: [docs/plans](docs/plans/2026-12-02-implementation-plan.md).
+Built in the order the specification defines: inventory and discovery, schemas and state store, qualification and generated registry, broker and adapters, timeouts and recovery, the audit loop, content and computer-use profiles, the runtime evals, then authenticated canaries. 1.0.0 ships when HivesOS has audited its own repository and the runtime evals pass. Current status per stage: [docs/plans](docs/plans/2026-12-02-implementation-plan.md). Version 1 is Python scripts, standard library only, for maximum portability. A Rust version aimed at speed and resource use follows later and has to pass the same conformance tests. No performance claim is made until it is measured.
 
 ## Contributing, security, conduct
 

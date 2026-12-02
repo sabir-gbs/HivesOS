@@ -29,6 +29,7 @@ python3 -m examples.lease_demo               # quickstart demo
 - Use `Fraction` or `Decimal` for budgets and counts. No floats.
 - This repository is public. Never commit secrets, tokens, account identifiers, absolute home-directory paths, session logs or private inventories.
 - Report results with the command, exit status and key output. Use `NOT_RUN`, `FAKE_PASS`, `LIVE_PASS` or `BLOCKED`. Never mark an unrun check as passed.
+- Version 1 is Python, standard library only, for portability. Keep file formats and the SQLite schema language-neutral so a later Rust version can read the same state.
 - Read before you change. Read the files involved, grep the callers, and list every place the change must reach. Make the smallest complete change, and state it before you edit. Add nothing nobody asked for.
 - No guessing. Ground every claim in a file you read, a command you ran, a live official document or a user quote, or say `unknown`. Close gaps by reading and running, never by assuming. (HIVESOS.md section 7.3)
 - API calls. Before writing or running any API call, read the latest official documentation live in this task (the provider's own docs or machine-readable spec) and cite the URL and retrieval time in the commit or pull request. Memory and cached docs do not count. (HIVESOS.md section 7.4)

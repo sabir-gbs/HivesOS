@@ -53,3 +53,18 @@ flowchart TB
 | `tests/` | Unit tests |
 
 Directories from the specification's suggested layout (`bootstrap/`, `adapters/`, `scheduler/`, `schemas/`, `workflows/`, `qualification/`) appear as each stage is built. See the [build plan](plans/2026-12-02-implementation-plan.md).
+
+## Portability and the Rust path
+
+Version 1 is Python scripts, standard library only, for maximum portability. A Rust version aimed at speed and resource use is planned after 1.0.0. No performance claim is made until it is measured, and GPU use is not yet part of the specification.
+
+To keep that port straightforward, these are the contracts any implementation honors:
+
+| Contract | Where |
+|---|---|
+| Role registry, timeout policy and role catalog, generated from the specification | `registry/`, `policies/`, `docs/roles.md` |
+| State store schema, triggers and fencing semantics | `hivesos/store.py` (`_SCHEMA`) |
+| Record schemas (planned) | `schemas/` |
+| Conformance tests: runtime evals RT-01 to RT-23 and the store rule tests | `HIVESOS.md` section 13, `tests/` |
+
+A Rust implementation must read the same files and state and pass the same conformance tests.
