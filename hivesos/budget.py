@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Effective timeout budgets, HIVESOS.md section 6. Exact arithmetic in minutes (Fraction).
 
 effective_hard = min(role hard, remaining root time, other authorized limit)

@@ -10,6 +10,7 @@ HivesOS is pre-release. Contributions are welcome, and the bar is evidence.
 - Safety code (the lease store, and later the broker and adapters) needs one test per rule and a mutation check: copy the tree to a scratch directory, change one rule at a time, clear `__pycache__` or set `PYTHONDONTWRITEBYTECODE=1`, and confirm a test fails. A surviving mutant is a missing test.
 - Report results honestly with the words `NOT_RUN`, `FAKE_PASS`, `LIVE_PASS` and `BLOCKED`. A fake-adapter pass is not a live pass. Never mark an unrun check as passed.
 - This is a public repository. Never commit secrets, tokens, account identifiers, absolute home-directory paths, session logs or private inventories of anyone's setup.
+- By submitting a contribution you license it under the project's licenses: AGPL-3.0-or-later for code and CC BY-SA 4.0 for the specification and documentation. See [NOTICE](NOTICE).
 - Write short, direct sentences. No filler, and no em or en dashes in prose.
 
 ## Workflow

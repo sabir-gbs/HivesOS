@@ -5,6 +5,7 @@
 ![Status](https://img.shields.io/badge/status-pre--release-orange)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
+![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)
 
 **A multi-agent, multi-lab orchestration framework for Claude Code and Codex.**
 
@@ -109,4 +110,4 @@ To cite this project, see [CITATION.cff](CITATION.cff).
 
 ## License
 
-No license has been chosen yet. Until one is added, all rights are reserved.
+Code is licensed under [AGPL-3.0-or-later](LICENSE). The specification and documentation are licensed under [CC BY-SA 4.0](LICENSE-DOCS). If you convey or host a modified or derived version, you must share it under the same licenses and credit HivesOS as the base. The exact terms are in [NOTICE](NOTICE).

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Registry invariants from HIVESOS.md sections 1, 2 and 9, plus a drift guard against the spec."""
 import json
 import re

@@ -7,6 +7,9 @@ authors:
   - family-names: "Semerkant"
     given-names: "Sabir"
   - name: "Codex GPT 6.2 Astra"
+license:
+  - AGPL-3.0-or-later
+  - CC-BY-SA-4.0
 repository-code: "https://github.com/sabir-gbs/HivesOS"
 keywords:
   - ai-agents

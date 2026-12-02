@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """The documented quickstart must keep working."""
 import subprocess
 import sys

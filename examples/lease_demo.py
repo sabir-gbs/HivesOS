@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Lease store demo. Runs today with no model calls: python3 -m examples.lease_demo
 
 Shows the mechanics the HivesOS broker is built on: a hard cap with a queue, fencing tokens that lock out

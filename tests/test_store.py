@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """State store: leases, fencing, idempotency, caps. HIVESOS.md sections 5, 13 (RT-04, RT-05, RT-08, RT-18)."""
 import sqlite3
 import tempfile

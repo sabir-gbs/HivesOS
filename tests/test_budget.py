@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Timeout budget semantics from HIVESOS.md section 6. All arithmetic is exact (Fraction)."""
 import json
 import unittest

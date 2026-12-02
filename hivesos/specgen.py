@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Derive registry/roles.json, policies/timeouts.json and docs/roles.md from HIVESOS.md, the canonical source.
 
 Usage: python3 -m hivesos.specgen          write the generated files

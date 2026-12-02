@@ -69,7 +69,7 @@ For each release candidate: three sequential rounds, ten criteria worth ten poin
 2. One-call review confirmations at each audit round (section 2).
 3. Computer-use surface for Terra, extension-free (RT-16, S7).
 4. Cutover authorization, and the rollback window (S9).
-5. License and branch protection for this repository.
+5. Decided 2026-12-02: license (AGPL-3.0-or-later for code, CC BY-SA 4.0 for the specification and docs) and a ruleset on `main`. Open: Discussions and a social preview image.
 
 ## 8. Rollback
 

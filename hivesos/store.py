@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Durable state store: root-task leases, fencing tokens, idempotent launch intents, append-only events.
 
 HIVESOS.md section 5. One SQLite file in WAL mode. Every mutation is a BEGIN IMMEDIATE transaction that
