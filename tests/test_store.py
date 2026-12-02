@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
         self.path = Path(tmp.name) / "state.db"
         self.clock = Clock()
         self.s = Store(self.path, clock=self.clock)
-        self.addCleanup(self.s.close)
+        self.addCleanup(lambda: self.s.close())  # late-bound: tests reopen the store, and Windows cannot delete an open database
         self.s.create_root("r", max_live=12)
 
     def acq(self, wp: str, *, role: str = "general-worker", root: str = "r", **kw):  # type: ignore[no-untyped-def]
