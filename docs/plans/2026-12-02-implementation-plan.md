@@ -1,6 +1,6 @@
 # HivesOS implementation plan
 
-Date: 2026-12-02. Source of truth: [HIVESOS.md](../../HIVESOS.md) v1.0.0. This plan changes nothing in the spec. The one exception is Amendment 1 (numerical analysis from executed code), applied on 2026-12-02 at the owner's direction and recorded in Appendix B of the spec. It has had no audit round yet. Where the spec is silent or inconsistent, the plan records a finding and the resolution, and the spec owner decides.
+Date: 2026-12-02. Source of truth: [HIVESOS.md](../../HIVESOS.md) v1.0.0. This plan changes nothing in the spec. The exceptions are Amendment 1 (numerical analysis from executed code) and Amendment 2 (no guessing, and live official API documentation), applied on 2026-12-02 at the owner's direction and recorded in Appendix B of the spec. Neither has had an audit round yet. Where the spec is silent or inconsistent, the plan records a finding and the resolution, and the spec owner decides.
 
 ## 1. Status vocabulary
 
@@ -13,7 +13,7 @@ Every result is reported at exactly one level. Nothing is promoted without evide
 | LIVE_PASS | Passed against an authenticated installed client (spec section 13 step 2) |
 | BLOCKED | Cannot run until a named external condition is met |
 
-The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgement) for all 21 runtime evals. FAKE_PASS alone never counts as release evidence.
+The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgement) for all 23 runtime evals. FAKE_PASS alone never counts as release evidence.
 
 ## 2. Build constraints
 
@@ -42,11 +42,11 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | S1 | Read-only inventory and dry-run discovery tool | RT-01, RT-02 |
 | S2 | JSON schemas, validator, SQLite WAL state store, append-only event log, leases with fencing tokens and idempotency keys | RT-04, RT-05, RT-08, RT-10, RT-11, RT-18 |
 | S3 | Registry and timeout policy generated from the spec, model catalog normalizer, qualification cache, session lock, atomic agent generation | RT-01, RT-02, RT-03, RT-15 |
-| S4 | Broker and scheduler, Claude and Codex adapters (fake and real argv builders), computer-use adapter interface | RT-04, RT-05, RT-06, RT-07, RT-17 |
+| S4 | Broker and scheduler, Claude and Codex adapters (fake and real argv builders), computer-use adapter interface | RT-04, RT-05, RT-06, RT-07, RT-17, RT-23 |
 | S5 | Timeout budgets, health states, crash reconciliation, isolation | RT-07, RT-08, RT-18, RT-19 |
-| S6 | Audit, eval and judge loop, evidence manifest, release receipt | RT-09, RT-10, RT-11, RT-12, RT-13, RT-20, RT-21 |
+| S6 | Audit, eval and judge loop, evidence manifest, release receipt | RT-09, RT-10, RT-11, RT-12, RT-13, RT-20, RT-21, RT-22 |
 | S7 | Content and computer-use profiles | RT-14, RT-15, RT-16 |
-| S8 | Fixture runner for RT-01 to RT-21 with fake adapters, plus adversarial tests | All, at FAKE_PASS |
+| S8 | Fixture runner for RT-01 to RT-23 with fake adapters, plus adversarial tests | All, at FAKE_PASS |
 | S9 | Authenticated canaries and cutover | All, at LIVE_PASS; cutover only on owner authorization |
 
 ## 5. Runtime eval readiness
@@ -58,6 +58,8 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | RT-16 | First case only (adapter absent, so blocked) | Second case needs a verified extension-free computer-use adapter | BLOCKED until the owner names the surface |
 | RT-20 | Deterministic loop with fake agents | Yes | Full live loop is the last eval to run |
 | RT-21 | Deterministic fixture with a fake analyst and verifier | Yes, for the model identity check | Needs a verified isolated numerical interpreter first |
+| RT-22 | Deterministic bait fixture with fake agents | Yes, for the model identity check | The verifier must catch every seeded fabrication |
+| RT-23 | Local stand-in documentation server | Yes, plus a live read of the official pages | Official documentation is read live, never from memory |
 
 ## 6. Audit gates
 
@@ -77,7 +79,7 @@ Nothing outside this repository changes before cutover, so rollback before cutov
 
 ## 9. Stage status
 
-Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-01 to RT-21 all remain NOT_RUN until the broker (S4) and the fixture runner (S8) exist.
+Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-01 to RT-23 all remain NOT_RUN until the broker (S4) and the fixture runner (S8) exist.
 
 | Stage | State | Evidence |
 |---|---|---|

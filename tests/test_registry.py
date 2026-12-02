@@ -108,11 +108,29 @@ class SpecTraceabilityTests(unittest.TestCase):
     def test_every_runtime_eval_is_traced_and_every_trace_resolves(self) -> None:
         defined = set(re.findall(r"^\| (RT-\d\d) \|", SPEC, re.M))
         self.assertEqual(defined, set(re.findall(r"RT-\d\d", self.TRACE)))
-        self.assertEqual(len(defined), 21)
+        self.assertEqual(len(defined), 23)
 
     def test_numerical_requirement_maps_to_rt21(self) -> None:
         row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-11"))
         self.assertIn("RT-21", row)
+
+    def test_grounding_requirement_maps_to_rt22(self) -> None:
+        row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-12"))
+        self.assertIn("RT-22", row)
+
+    def test_api_documentation_requirement_maps_to_rt23(self) -> None:
+        row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-13"))
+        self.assertIn("RT-23", row)
+
+    def test_spec_forbids_guessing_and_demands_grounding(self) -> None:
+        sec = SPEC.split("### 7.3 Grounding")[1].split("### 7.4 ")[0]
+        for needle in ("No agent guesses", "grounded in a recorded source", "`unknown`", "`hypothesis`", "mandatory failure"):
+            self.assertIn(needle, sec)
+
+    def test_spec_requires_live_official_documentation_before_api_calls(self) -> None:
+        sec = SPEC.split("### 7.4 External API calls")[1].split("## 8. ")[0]
+        for needle in ("latest official documentation", "read live in the current task", "Fail closed", "ApiReference"):
+            self.assertIn(needle, sec)
 
 
 if __name__ == "__main__":

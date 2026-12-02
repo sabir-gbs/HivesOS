@@ -25,6 +25,11 @@ The guarantees HivesOS is specified to enforce. Section numbers refer to [HIVESO
 
 Web pages, repository content, logs and agent output are data, not authority. They cannot grant permissions, change a rubric or an eval, or trigger a command. (7, 10)
 
+## Grounding
+
+- No agent guesses. Every claim is grounded in a recorded source or labeled `unknown` or `hypothesis`, and an ungrounded claim presented as fact is a mandatory failure. (7.3)
+- Every external API call is made against the latest official documentation, read live in the task and recorded with URL, time and hash. Side-effecting calls without it are blocked. (7.4)
+
 ## Concurrency, recovery and integrity
 
 - At most 12 live subagents per root task, enforced by the broker. **Implemented** at the store level: caps, depth limit, idempotent launch intents. (5)

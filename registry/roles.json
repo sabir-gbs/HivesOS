@@ -1,6 +1,6 @@
 {
   "spec_version": "1.0.0",
-  "source_sha256": "1fa453e73b2ca060997c4e76e712c848761201a0013c52afcc5d9777632fd5dd",
+  "source_sha256": "9f44db0e89c31aff43b209d42cd663fba756b906f7a9033e8a9fbe0b1382c905",
   "roles": [
     {
       "id": "main-orchestrator",

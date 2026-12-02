@@ -20,6 +20,8 @@ Claude Code is the daily driver. The latest qualified Sonnet at XHIGH effort pla
 - **Independent audits across labs.** `opus-auditor` (Claude) and `sol-auditor` (Codex) audit the same frozen snapshot without seeing each other. Judges adjudicate, workers fix, verifiers re-run the evals.
 - **Evidence, not assertions.** Every approved finding carries an objective acceptance eval. Verdicts bind to hashed evidence on an exact snapshot, and stale evidence is rejected.
 - **Numbers from code.** Every derived figure comes from executed, saved Python and is independently recomputed. Models never do the arithmetic.
+- **No guessing.** Every claim is grounded in a recorded source or labeled unknown. Agents close gaps by reading files, running read-only commands or fetching official documentation, never by assuming.
+- **Live official docs.** Every API call is checked against the latest official documentation, read live in the task and never from memory.
 - **Three rounds, ten criteria.** Substantive work runs three sequential audit rounds, each scored on ten criteria, and ends in a release receipt.
 - **A hard concurrency ceiling.** At most 12 live subagents per root task across both providers, enforced by one broker rather than by convention.
 - **Subscription-first and fail closed.** No API billing, no secrets in prompts or logs, no publishing without authorization. A missing required model, auditor or budget blocks the work instead of degrading it silently.
@@ -69,7 +71,7 @@ Three sequential rounds, ten criteria worth ten points each, a strict barrier be
 | Lease state store: caps, idempotent launches, fencing tokens, crash quarantine, append-only events | Working, tested | `hivesos/store.py` |
 | Model discovery and qualification, provider adapters, broker, audit loop, evidence manifests, release receipts | Planned | [build plan](docs/plans/2026-12-02-implementation-plan.md) |
 
-None of the 21 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
+None of the 23 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
 
 ## Quickstart
 
