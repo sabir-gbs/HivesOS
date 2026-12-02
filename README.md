@@ -90,7 +90,7 @@ python3 -m hivesos.specgen --check           # confirm generated files match the
 | Path | Contents |
 |---|---|
 | [HIVESOS.md](HIVESOS.md) | The canonical specification |
-| [docs/](docs) | Architecture, audit protocol, security model, role catalog, build plan |
+| [docs/](docs) | Architecture, audit protocol, security model, role catalog, build plan, proposals |
 | `hivesos/` | Registry loader, budgets, lease store, spec generator |
 | `examples/`, `tests/` | Runnable demos and unit tests |
 | [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) | Guidance for coding agents working in this repo |
