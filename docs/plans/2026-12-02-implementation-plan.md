@@ -73,3 +73,19 @@ For each release candidate: three sequential rounds, ten criteria worth ten poin
 ## 8. Rollback
 
 Nothing outside this repository changes before cutover, so rollback before cutover is deleting the implementation branch. At cutover the existing configuration is backed up first, a migration map from legacy names to stable roles is recorded, and rollback restores the backup and reconciles any live process.
+
+## 9. Stage status
+
+Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-01 to RT-20 all remain NOT_RUN until the broker (S4) and the fixture runner (S8) exist.
+
+| Stage | State | Evidence |
+|---|---|---|
+| S1 inventory and discovery | Not started | None |
+| S2 state store, leases, fencing | Store done (`hivesos/store.py`). Schemas and validator not started | 38 store tests, 19 of 19 mutants killed, concurrency test 25 of 25 runs |
+| S3 registry, policy, qualification | Registry and timeout policy generation done. Catalog normalizer, qualification, session lock, agent generation not started | 30 tests, 5 of 5 mutants killed |
+| S4 to S9 | Not started | None |
+
+Store rules covered by component tests (inputs to RT-04, RT-05, RT-08, RT-18): root cap of 12 under 20 racing requests, per-provider, machine and exclusive-resource limits, idempotent launch intents, duplicate work package denial, depth 2, child priority and capacity reserve, parent stall detection, fencing tokens that only increase, stale holder rejection, release only on confirmed termination, no time-based expiry, crash quarantine by broker session, append-only events.
+
+Known store limits: one broker per machine (quarantine is keyed to the broker session), a single FIFO queue across roots, no hash chain on events, a denied request keeps its denial for the same attempt number so a retry needs a new attempt. Static typing is not checked: `mypy` is not installed here.
+
