@@ -12,6 +12,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Exact-arithmetic timeout budgets (`hivesos/budget.py`, spec section 6).
 - Lease state store (`hivesos/store.py`): root, provider, machine and resource limits, idempotent launch intents, depth limit, fencing tokens, release only on confirmed termination, crash quarantine, append-only event log.
 - Amendment 1 to the specification: `numerical-analyst` and `numerical-verifier` roles, the computed-figures rule (section 7.2), the `Calculation` evidence record and runtime eval RT-21. Every derived number comes from executed, saved code and is independently recomputed.
+- Governance: a benevolent-dictator model in `GOVERNANCE.md`. Only the project lead merges, and agents propose.
 - Runnable quickstart `examples/lease_demo.py`.
 - Architecture, audit protocol and security model documents.
 - Contribution, security and conduct policies; issue and pull request templates; CI.

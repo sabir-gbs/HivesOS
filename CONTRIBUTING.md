@@ -30,6 +30,10 @@ HivesOS is pre-release. Contributions are welcome, and the bar is evidence.
 
 Imperative subject under 72 characters. The body says why, not what.
 
+## Decisions
+
+The project lead decides what merges. A pull request is a proposal, and it may be closed without a merge. See [GOVERNANCE.md](GOVERNANCE.md).
+
 ## Security
 
 Report vulnerabilities privately. See [SECURITY.md](SECURITY.md).

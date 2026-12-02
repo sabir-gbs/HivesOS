@@ -29,6 +29,8 @@ python3 -m examples.lease_demo               # quickstart demo
 - Use `Fraction` or `Decimal` for budgets and counts. No floats.
 - This repository is public. Never commit secrets, tokens, account identifiers, absolute home-directory paths, session logs or private inventories.
 - Report results with the command, exit status and key output. Use `NOT_RUN`, `FAKE_PASS`, `LIVE_PASS` or `BLOCKED`. Never mark an unrun check as passed.
+- Read before you change. Read the files involved, grep the callers, and list every place the change must reach. Make the smallest complete change, and state it before you edit. Add nothing nobody asked for.
+- Only the project lead merges (see `GOVERNANCE.md`). Agents propose on a branch or pull request. Never merge, push to `main`, force-push or tag a release. An approved finding means approved to implement on a branch, not to merge.
 - Prose is short and direct. No filler and no em or en dashes.
 
 ## Delegation boundary
