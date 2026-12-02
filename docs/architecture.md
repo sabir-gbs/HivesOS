@@ -1,0 +1,55 @@
+# Architecture
+
+HivesOS is a control plane around two model providers. It does not call provider APIs. It drives the installed `claude` and `codex` clients on existing subscriptions, and it launches every agent through one broker. Section numbers refer to [HIVESOS.md](../HIVESOS.md).
+
+```mermaid
+flowchart TB
+  user([You]) --> main["main-orchestrator<br/>Claude Code, Sonnet, XHIGH"]
+  main --> plan["Task, requirements and<br/>dependency DAG"]
+  plan --> broker["Broker<br/>leases, caps, budgets, queues"]
+  broker --> cc["Claude Code adapter"]
+  broker --> cx["Codex adapter"]
+  broker --> cu["Computer-use adapter"]
+  cc --> work["Workers"]
+  cx --> work
+  cu --> work
+  work --> ev["Evidence<br/>hashed, bound to a snapshot"]
+  ev --> judge["Auditors, verifiers, judges"]
+  judge --> rec["Release receipt"]
+  broker -.-> store[("State store<br/>leases, fencing, events")]
+```
+
+## Components
+
+| Component | Job | Spec | State |
+|---|---|---|---|
+| Bootstrap and qualification | Detect clients, discover models and efforts, qualify them against fixtures, lock the session | 3 | Planned |
+| Registry and policies | Roles, routing, timeouts, concurrency | 2, 6 | Generation and budgets done |
+| State store | Durable leases, fencing tokens, append-only events | 5 | Done |
+| Broker and scheduler | The single authority that launches agents: leases, caps, dependency DAG, queues | 5 | Planned |
+| Provider adapters | One interface (discover, probe, start, poll, collect, cancel) over Claude Code, Codex and computer use | 4 | Planned |
+| Evidence and evals | Hashed manifests, locked evals, independent replay | 7 | Planned |
+| Audit loop and judges | Three rounds, ten criteria, adjudication, release receipt | 7, 8 | Planned |
+| Profiles | software-engineering, content-writing, research-analysis, strategic-planning, computer-use, hybrid-project | 8, 9 | Planned |
+
+## Decisions that shape the code
+
+1. **One broker owns the cap.** Claude Code's native subagent limits are defense in depth. They cannot see external Codex processes, so the cross-provider broker is the authority and unmanaged launch paths are forbidden. (5)
+2. **Stable roles, separate invocation records.** Role names never encode a model version or effort. Each invocation records the actual provider, exact model ID, effective effort and client version. (1, 2)
+3. **Leases with fencing.** A launch intent is persisted atomically with its slot under an idempotency key. Every lease has a fencing token that only increases. Only the current holder may change or release it. Leases never expire on elapsed time, and executions of unknown state are quarantined for reconciliation. (5, implemented in `hivesos/store.py`)
+4. **Three separate statuses.** Execution, eval and finding status are tracked independently. A task is not complete because an agent exited. (5)
+5. **Evidence by hash on an exact snapshot.** A verdict is only valid for the snapshot it was made on. Changed deliverables invalidate stale evidence. (7)
+6. **Fail closed.** A missing required model, effort, auditor, adapter or time budget blocks the affected work. There is no silent fallback. (3, 10)
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `HIVESOS.md` | The canonical specification |
+| `hivesos/` | Code: registry loader, budgets, state store, spec generator |
+| `registry/`, `policies/` | Generated from the specification |
+| `docs/` | This document, the audit protocol, the security model, the generated role catalog, plans, learnings |
+| `examples/` | Runnable demos |
+| `tests/` | Unit tests |
+
+Directories from the specification's suggested layout (`bootstrap/`, `adapters/`, `scheduler/`, `schemas/`, `workflows/`, `qualification/`) appear as each stage is built. See the [build plan](plans/2026-12-02-implementation-plan.md).

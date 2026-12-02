@@ -1,0 +1,40 @@
+name: Bug report
+description: HivesOS does not behave as the specification says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste credentials, tokens, account identifiers or private logs. Redact first.
+        For security problems use the Security tab instead.
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      placeholder: "git rev-parse --short HEAD"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version and OS
+      placeholder: "3.14.10 on macOS 27"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, with the spec section if there is one
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Commands to reproduce, with output
+      render: shell

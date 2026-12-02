@@ -1,16 +1,111 @@
 # HivesOS
 
-A multi-agent, multi-lab orchestration agent for Claude Code and Codex.
+[![CI](https://github.com/sabir-gbs/HivesOS/actions/workflows/ci.yml/badge.svg)](https://github.com/sabir-gbs/HivesOS/actions/workflows/ci.yml)
+![Spec](https://img.shields.io/badge/spec-v1.0.0-blue)
+![Status](https://img.shields.io/badge/status-pre--release-orange)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
 
-Claude Code is the daily driver, running the latest qualified Sonnet at XHIGH effort. Agent roles are assigned across Claude Code and Codex models to get the best results.
+**A multi-agent, multi-lab orchestration framework for Claude Code and Codex.**
 
-The canonical specification is [HIVESOS.md](HIVESOS.md) (v1.0.0).
+Claude Code is the daily driver. The latest qualified Sonnet at XHIGH effort plans, routes and gates every task. Specialist agents on Claude Code and Codex models do the work, and nothing counts as done until independent auditors, objective evals and a judge say so.
 
-## Status
+> **Status: pre-release.** The specification is complete. The implementation is in progress and has not been qualified against live provider accounts. [What works today](#what-works-today) lists exactly what is built and tested.
 
-Specification complete. Implementation in progress. Nothing in this repository has been runtime-qualified yet, and no release has been made. See [docs/plans](docs/plans) for the build plan and stage status.
+## Why HivesOS
+
+- **One daily driver.** `main-orchestrator` is persistent Claude Code on Sonnet at XHIGH. Codex is a delegated execution environment, never a second master.
+- **Stable roles, discovered models.** 66 kebab-case roles. Model and effort are discovered and qualified at startup, never hardcoded in an instruction file.
+- **Independent audits across labs.** `opus-auditor` (Claude) and `sol-auditor` (Codex) audit the same frozen snapshot without seeing each other. Judges adjudicate, workers fix, verifiers re-run the evals.
+- **Evidence, not assertions.** Every approved finding carries an objective acceptance eval. Verdicts bind to hashed evidence on an exact snapshot, and stale evidence is rejected.
+- **Three rounds, ten criteria.** Substantive work runs three sequential audit rounds, each scored on ten criteria, and ends in a release receipt.
+- **A hard concurrency ceiling.** At most 12 live subagents per root task across both providers, enforced by one broker rather than by convention.
+- **Subscription-first and fail closed.** No API billing, no secrets in prompts or logs, no publishing without authorization. A missing required model, auditor or budget blocks the work instead of degrading it silently.
+
+## How it works
+
+```mermaid
+flowchart TB
+  user([You]) --> main["main-orchestrator<br/>Claude Code, Sonnet, XHIGH"]
+  main --> plan["Task, requirements and<br/>dependency DAG"]
+  plan --> broker["Broker<br/>leases, caps, budgets, queues"]
+  broker --> cc["Claude Code agents"]
+  broker --> cx["Codex agents"]
+  cc --> ev["Evidence<br/>hashed, bound to a snapshot"]
+  cx --> ev
+  ev --> judge["Auditors, verifiers, judges"]
+  judge --> rec["Release receipt"]
+```
+
+See [docs/architecture.md](docs/architecture.md) for the components and the decisions behind them.
+
+## Roles
+
+The registry is a catalog of 66 roles, not a deployment of 66 agents. A task instantiates only the roles it needs. A few anchors:
+
+| Role | Provider | Family | Effort |
+|---|---|---|---|
+| `main-orchestrator` | Claude Code | Sonnet | XHIGH |
+| `opus-auditor` | Claude Code | Opus | HIGH |
+| `sol-auditor` | Codex | Sol | XHIGH |
+| `astra-judge` | Codex | Astra | XHIGH |
+| `fable-judge` | Claude Code | Fable | HIGH |
+| `computer-use-worker` | Codex | Terra | MAX |
+
+Families and efforts are initial policies resolved at startup, not pinned versions. The full list is in [docs/roles.md](docs/roles.md), generated from the specification.
+
+## The audit loop
+
+Three sequential rounds, ten criteria worth ten points each, a strict barrier between rounds, and a release receipt that records exactly what passed, failed, was blocked or stayed unverified. A score of 100 means coverage of the defined criteria, not proof of defect-free software. Details in [docs/audit-protocol.md](docs/audit-protocol.md).
+
+## What works today
+
+| Component | State | Where |
+|---|---|---|
+| Role registry (66 roles), generated from the spec with a drift check | Working, tested | `registry/roles.json`, `docs/roles.md` |
+| Timeout budgets in exact arithmetic (spec section 6) | Working, tested | `hivesos/budget.py` |
+| Lease state store: caps, idempotent launches, fencing tokens, crash quarantine, append-only events | Working, tested | `hivesos/store.py` |
+| Model discovery and qualification, provider adapters, broker, audit loop, evidence manifests, release receipts | Planned | [build plan](docs/plans/2026-12-02-implementation-plan.md) |
+
+None of the 20 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
+
+## Quickstart
+
+Requires Python 3.11 or newer. No third-party packages.
+
+```bash
+git clone https://github.com/sabir-gbs/HivesOS.git
+cd HivesOS
+python3 -m unittest discover -s tests -t .   # run the tests
+python3 -m examples.lease_demo               # watch the lease store enforce a cap
+python3 -m hivesos.specgen --check           # confirm generated files match the spec
+```
+
+## Repository map
+
+| Path | Contents |
+|---|---|
+| [HIVESOS.md](HIVESOS.md) | The canonical specification |
+| [docs/](docs) | Architecture, audit protocol, security model, role catalog, build plan |
+| `hivesos/` | Registry loader, budgets, lease store, spec generator |
+| `examples/`, `tests/` | Runnable demos and unit tests |
+| [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) | Guidance for coding agents working in this repo |
+
+## Roadmap
+
+Built in the order the specification defines: inventory and discovery, schemas and state store, qualification and generated registry, broker and adapters, timeouts and recovery, the audit loop, content and computer-use profiles, the runtime evals, then authenticated canaries. 1.0.0 ships when HivesOS has audited its own repository and the runtime evals pass. Current status per stage: [docs/plans](docs/plans/2026-12-02-implementation-plan.md).
+
+## Contributing, security, conduct
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Authors
 
 - Sabir Semerkant (Growth by Sabir)
 - Codex GPT 6.2 Astra
+
+To cite this project, see [CITATION.cff](CITATION.cff).
+
+## License
+
+No license has been chosen yet. Until one is added, all rights are reserved.

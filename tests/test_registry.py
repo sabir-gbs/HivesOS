@@ -81,5 +81,19 @@ class SpecParserNegativeTests(unittest.TestCase):
             specgen.parse_registry(bad)
 
 
+class RolesDocTests(unittest.TestCase):
+    def test_generated_markdown_matches_spec_and_lists_every_role(self) -> None:
+        md = (ROOT / "docs" / "roles.md").read_text(encoding="utf-8")
+        self.assertEqual(md, specgen.build_roles_md(SPEC))
+        for r in load_roles():
+            self.assertIn(f"`{r.id}`", md)
+        self.assertIn("66 roles", md)
+
+    def test_markdown_has_no_dash_punctuation_the_house_style_forbids(self) -> None:
+        md = specgen.build_roles_md(SPEC)
+        self.assertNotIn("\u2014", md)
+        self.assertNotIn("\u2013", md)
+
+
 if __name__ == "__main__":
     unittest.main()

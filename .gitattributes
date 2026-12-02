@@ -1,0 +1,4 @@
+* text=auto eol=lf
+registry/roles.json linguist-generated=true
+policies/timeouts.json linguist-generated=true
+docs/roles.md linguist-generated=true

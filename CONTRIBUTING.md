@@ -1,0 +1,35 @@
+# Contributing
+
+HivesOS is pre-release. Contributions are welcome, and the bar is evidence.
+
+## Ground rules
+
+- [HIVESOS.md](HIVESOS.md) is the canonical specification. Open an issue before changing it. Generated files (`registry/roles.json`, `policies/timeouts.json`, `docs/roles.md`) come from `python3 -m hivesos.specgen` and are never edited by hand.
+- Python standard library only. A new dependency needs a written justification in the issue.
+- Tests first. Write the failing test, then the code. Budgets and counts use exact arithmetic (`Fraction`, `Decimal`), never floats.
+- Safety code (the lease store, and later the broker and adapters) needs one test per rule and a mutation check: copy the tree to a scratch directory, change one rule at a time, clear `__pycache__` or set `PYTHONDONTWRITEBYTECODE=1`, and confirm a test fails. A surviving mutant is a missing test.
+- Report results honestly with the words `NOT_RUN`, `FAKE_PASS`, `LIVE_PASS` and `BLOCKED`. A fake-adapter pass is not a live pass. Never mark an unrun check as passed.
+- This is a public repository. Never commit secrets, tokens, account identifiers, absolute home-directory paths, session logs or private inventories of anyone's setup.
+- Write short, direct sentences. No filler, and no em or en dashes in prose.
+
+## Workflow
+
+1. Fork and branch from `main`.
+2. Run the checks:
+
+   ```bash
+   python3 -m unittest discover -s tests -t .
+   python3 -m hivesos.specgen --check
+   python3 -m examples.lease_demo
+   ```
+
+3. Update `CHANGELOG.md` and any affected docs.
+4. Open a pull request using the template. Paste the commands you ran and their output.
+
+## Commit messages
+
+Imperative subject under 72 characters. The body says why, not what.
+
+## Security
+
+Report vulnerabilities privately. See [SECURITY.md](SECURITY.md).

@@ -1,0 +1,36 @@
+# AGENTS.md
+
+Guidance for coding agents (Codex, Claude Code and others) working in this repository.
+
+## What this is
+
+HivesOS: a multi-agent, multi-lab orchestration framework for Claude Code and Codex. The canonical specification is `HIVESOS.md`. The Python implementation is in progress and pre-release. Python 3.11 or newer, standard library only.
+
+## Commands
+
+```bash
+python3 -m unittest discover -s tests -t .   # all tests, must pass
+python3 -m hivesos.specgen --check           # generated files match the spec, exit 0
+python3 -m hivesos.specgen                   # regenerate after a spec change
+python3 -m examples.lease_demo               # quickstart demo
+```
+
+## Layout
+
+- `HIVESOS.md` canonical spec. `hivesos/` code. `tests/` unit tests. `examples/` demos.
+- `registry/roles.json`, `policies/timeouts.json`, `docs/roles.md` are generated. Never edit them by hand.
+- `docs/` architecture, audit protocol, security model, plans, learnings.
+
+## Rules
+
+- `HIVESOS.md` is owner-controlled. Do not edit it. Propose spec changes in an issue.
+- Standard library only. Do not add dependencies.
+- Test first. Safety code (`hivesos/store.py` and later the broker and adapters) needs one test per rule and must survive a mutation check run in a scratch copy with the bytecode cache cleared.
+- Use `Fraction` or `Decimal` for budgets and counts. No floats.
+- This repository is public. Never commit secrets, tokens, account identifiers, absolute home-directory paths, session logs or private inventories.
+- Report results with the command, exit status and key output. Use `NOT_RUN`, `FAKE_PASS`, `LIVE_PASS` or `BLOCKED`. Never mark an unrun check as passed.
+- Prose is short and direct. No filler and no em or en dashes.
+
+## Delegation boundary
+
+An agent delegated a task works only inside the scope of its work package and reports evidence. A Codex agent never promotes itself to `main-orchestrator`. (HIVESOS.md section 11)
