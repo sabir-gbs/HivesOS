@@ -62,7 +62,8 @@ To keep that port straightforward, these are the contracts any implementation ho
 
 | Contract | Where |
 |---|---|
-| Role registry, timeout policy and role catalog, generated from the specification | `registry/`, `policies/`, `docs/roles.md` |
+| Role registry, timeout policy, role catalog and record schemas, generated from the specification | `registry/`, `policies/`, `docs/roles.md`, `schemas/` |
+| Record validator: a strict subset of JSON Schema 2020-12 that refuses floats and any keyword it does not implement | `hivesos/schema.py` |
 | State store schema, triggers and fencing semantics | `hivesos/store.py` (`_SCHEMA`) |
 | Record schemas (planned) | `schemas/` |
 | Conformance tests: runtime evals RT-01 to RT-25 and the store rule tests | `HIVESOS.md` section 13, `tests/` |

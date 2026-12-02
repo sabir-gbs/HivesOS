@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Derive registry/roles.json, policies/timeouts.json and docs/roles.md from HIVESOS.md, the canonical source.
+"""Derive registry/roles.json, policies/timeouts.json, docs/roles.md and schemas/*.schema.json from HIVESOS.md, the canonical source.
 
 Usage: python3 -m hivesos.specgen          write the generated files
        python3 -m hivesos.specgen --check  exit 1 if any generated file differs from the spec
@@ -149,14 +149,176 @@ def build_roles_md(spec: str) -> str:
     return "\n".join(out)
 
 
+SHA256_PATTERN = "^[0-9a-f]{64}$"
+TIMESTAMP_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+# Spec section 7 record name -> schema file stem (the stems are the layout list in section 11).
+RECORD_FILES = {
+    "Task": "task", "Invocation": "invocation", "Finding": "finding", "Eval": "eval", "Work package": "work-package",
+    "Evidence": "evidence", "Judge verdict": "verdict", "Claim (content)": "claim", "Calculation": "calculation",
+    "API reference": "api-reference", "Scan record": "scan-record",
+}
+RECORDS_HEADER = "| Record | Required fields beyond shared metadata |"
+SHARED_SENTENCE = ("with immutable IDs, root/round ID, snapshot hash, timestamps, producer invocation, "
+                   "actual model/effort, and references")
+SCHEMA_URL = "https://json-schema.org/draft/2020-12/schema"
+
+
+def as_json(doc: Any) -> str:
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+
+
+def split_phrases(cell: str) -> list[str]:
+    """Split on commas outside parentheses and backticks."""
+    out, cur, depth, tick = [], "", 0, False
+    for ch in cell:
+        if ch == "`":
+            tick = not tick
+        elif not tick and ch == "(":
+            depth += 1
+        elif not tick and ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0 and not tick:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    return [p for p in out + [cur.strip()] if p]
+
+
+def parse_records(spec: str) -> dict[str, list[str]]:
+    lines = spec.splitlines()
+    if RECORDS_HEADER not in lines:
+        raise ValueError("record table not found")
+    rows: dict[str, list[str]] = {}
+    for ln in lines[lines.index(RECORDS_HEADER) + 2:]:
+        if not ln.startswith("|"):
+            break
+        cells = [c.strip() for c in ln.strip()[1:-1].split("|")]
+        if len(cells) != 2 or cells[0] not in RECORD_FILES or cells[0] in rows:
+            raise ValueError(f"unexpected or duplicate record row: {ln[:60]!r}")
+        rows[cells[0]] = split_phrases(cells[1])
+    if set(rows) != set(RECORD_FILES):
+        raise ValueError(f"record table is missing {sorted(set(RECORD_FILES) - set(rows))}")
+    return rows
+
+
+def field_key(phrase: str) -> str:
+    p = re.sub(r"\([^)]*\)", "", phrase).lower().replace("where applicable", "")
+    return re.sub(r"[^a-z0-9]+", "_", re.sub(r"^\s*the\s+", "", p)).strip("_")
+
+
+def _ref(name: str) -> dict[str, str]:
+    return {"$ref": f"common.schema.json#/$defs/{name}"}
+
+
+def _obj(**props: Any) -> dict[str, Any]:
+    return {"type": "object", "additionalProperties": False, "required": list(props), "properties": props}
+
+
+# Fields whose type the spec makes explicit. Every other field is a non-empty string: the schema is a floor,
+# and a later amendment tightens a field by naming its type.
+OVERRIDES: dict[tuple[str, str], dict[str, Any]] = {
+    ("invocation", "provider_model_effort"): _obj(provider=_ref("text"), model=_ref("text"), effort=_ref("text")),
+    ("invocation", "start_end"): _obj(start=_ref("timestamp"), end={"type": ["string", "null"], "pattern": TIMESTAMP_PATTERN}),
+    ("eval", "mandatory_flag"): {"type": "boolean"},
+    ("evidence", "exit_code"): {"type": ["integer", "null"]},
+    ("verdict", "score_per_criterion"): {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0, "maximum": 10}},
+    ("scan-record", "files_read"): {"type": "array", "items": _obj(path=_ref("text"), sha256=_ref("sha256"))},
+    ("scan-record", "searches_run"): {"type": "array", "items": _obj(
+        pattern=_ref("text"), scope=_ref("text"), result_count={"type": "integer", "minimum": 0}, result_sha256=_ref("sha256"))},
+    ("scan-record", "reach_list"): {"type": "array", "items": _obj(path=_ref("text"), reason=_ref("text"))},
+    ("scan-record", "amendments"): {"type": "array", "items": _obj(reason=_ref("text"), timestamp=_ref("timestamp"))},
+}
+HASH_KEYS = {"approval_lock_hash", "raw_output_screenshot_source_hash", "content_sha_256", "raw_output_hash"}
+TIMESTAMP_KEYS = {"timestamp", "retrieval_timestamp"}
+TEXT_ARRAY_KEYS = {"dependencies", "provider_restrictions", "files_sections", "regression_requirements",
+                   "evidence_requirements", "safety_constraints"}
+
+
+def _enum_from(phrase: str) -> list[str] | None:
+    m = re.search(r"\(([^)]*)\)", phrase)
+    if not m:
+        return None
+    ticks = re.findall(r"`([^`]+)`", m.group(1))
+    if ticks:
+        return ticks
+    return m.group(1).split("/") if "/" in m.group(1) and " " not in m.group(1) else None
+
+
+def _field_schema(stem: str, phrase: str, key: str, spec: str) -> dict[str, Any]:
+    if (stem, key) in OVERRIDES:
+        return OVERRIDES[(stem, key)]
+    if (stem, key) == ("verdict", "decision"):
+        m = re.search(r"Judge verdict enum: ([^.]+)\.", spec)
+        if not m:
+            raise ValueError("judge verdict enum not found")
+        return {"enum": re.findall(r"`([a-z-]+)`", m.group(1))}
+    enum = _enum_from(phrase)
+    if enum:
+        return {"enum": enum}
+    if key in HASH_KEYS:
+        return _ref("sha256")
+    if key in TIMESTAMP_KEYS:
+        return _ref("timestamp")
+    if key.endswith("_hashes"):
+        return {"type": "array", "items": _ref("sha256")}
+    if key.endswith("_refs") or (key.endswith("_ids") and not key.endswith("urls_ids")):
+        return {"type": "array", "items": _ref("id")}
+    if key.endswith(("_references", "_versions")) or key in TEXT_ARRAY_KEYS:
+        return {"type": "array", "items": _ref("text")}
+    if key.endswith("_id"):
+        return _ref("id")
+    return _ref("text")
+
+
+def build_schemas(spec: str) -> dict[str, dict[str, Any]]:
+    """One schema per section 7 record, plus common.schema.json. Keys are file names."""
+    if SHARED_SENTENCE not in spec:
+        raise ValueError("the shared-metadata sentence in section 7 changed: review the common fields")
+    common = {"$schema": SCHEMA_URL, "title": "HivesOS shared definitions", "$defs": {
+        "schema_version": {"type": "integer", "const": 1},
+        "sha256": {"type": "string", "pattern": SHA256_PATTERN},
+        "timestamp": {"type": "string", "pattern": TIMESTAMP_PATTERN},
+        "id": {"type": "string", "pattern": ID_PATTERN},
+        "text": {"type": "string", "minLength": 1},
+    }}
+    meta = {
+        "schema_version": _ref("schema_version"), "record_type": None, "root_id": _ref("id"),
+        "round": {"type": ["integer", "null"], "minimum": 1, "maximum": 3},
+        "snapshot_sha256": _ref("sha256"), "created_at": _ref("timestamp"),
+        "producer_invocation": {"type": ["string", "null"], "pattern": ID_PATTERN},
+        "actual_model": {"type": ["string", "null"], "minLength": 1},
+        "actual_effort": {"type": ["string", "null"], "minLength": 1},
+        "references": {"type": "array", "items": _ref("text")},
+    }
+    out: dict[str, dict[str, Any]] = {"common.schema.json": common}
+    for record, phrases in parse_records(spec).items():
+        stem = RECORD_FILES[record]
+        props = {**meta, "record_type": {"const": stem}}
+        required = list(props)
+        for ph in phrases:
+            key = field_key(ph)
+            if key in props:
+                raise ValueError(f"{record}: field {key!r} repeats a shared or earlier field")
+            props[key] = _field_schema(stem, ph, key, spec)
+            if "where applicable" not in ph:
+                required.append(key)
+        out[f"{stem}.schema.json"] = {
+            "$schema": SCHEMA_URL, "title": f"HivesOS {record} record", "x-spec-record": record, "x-spec-fields": phrases,
+            "type": "object", "additionalProperties": False, "required": required, "properties": props,
+        }
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     check = "--check" in (sys.argv[1:] if argv is None else argv)
     spec = SPEC_PATH.read_text(encoding="utf-8")
-    as_json = lambda doc: json.dumps(doc, indent=2, ensure_ascii=False) + "\n"  # noqa: E731
     outputs = {
         ROOT / "registry" / "roles.json": as_json(build_roles_doc(spec)),
         ROOT / "policies" / "timeouts.json": as_json(build_timeouts_doc(spec)),
         ROOT / "docs" / "roles.md": build_roles_md(spec),
+        **{ROOT / "schemas" / name: as_json(doc) for name, doc in build_schemas(spec).items()},
     }
     drift = False
     for path, text in outputs.items():

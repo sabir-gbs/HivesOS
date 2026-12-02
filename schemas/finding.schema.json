@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HivesOS Finding record",
+  "x-spec-record": "Finding",
+  "x-spec-fields": [
+    "finding ID",
+    "type (gap/defect/risk/optimization)",
+    "severity",
+    "requirement/criterion IDs",
+    "evidence",
+    "current/expected behavior",
+    "baseline",
+    "root cause or hypothesis",
+    "impact",
+    "proposed remedy",
+    "files/sections",
+    "dependencies",
+    "eval IDs",
+    "recommended worker role",
+    "complexity",
+    "disposition"
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "root_id",
+    "round",
+    "snapshot_sha256",
+    "created_at",
+    "producer_invocation",
+    "actual_model",
+    "actual_effort",
+    "references",
+    "finding_id",
+    "type",
+    "severity",
+    "requirement_criterion_ids",
+    "evidence",
+    "current_expected_behavior",
+    "baseline",
+    "root_cause_or_hypothesis",
+    "impact",
+    "proposed_remedy",
+    "files_sections",
+    "dependencies",
+    "eval_ids",
+    "recommended_worker_role",
+    "complexity",
+    "disposition"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "record_type": {
+      "const": "finding"
+    },
+    "root_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "round": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 3
+    },
+    "snapshot_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "producer_invocation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "actual_model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "actual_effort": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "finding_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "type": {
+      "enum": [
+        "gap",
+        "defect",
+        "risk",
+        "optimization"
+      ]
+    },
+    "severity": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "requirement_criterion_ids": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/id"
+      }
+    },
+    "evidence": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "current_expected_behavior": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "baseline": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "root_cause_or_hypothesis": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "impact": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "proposed_remedy": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "files_sections": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "eval_ids": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/id"
+      }
+    },
+    "recommended_worker_role": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "complexity": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "disposition": {
+      "$ref": "common.schema.json#/$defs/text"
+    }
+  }
+}

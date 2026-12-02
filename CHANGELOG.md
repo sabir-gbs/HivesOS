@@ -15,6 +15,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Amendment 2 to the specification: the strict no-guessing rule (section 7.3), the live official documentation rule for every API call (section 7.4), the `ApiReference` record and runtime evals RT-22 and RT-23.
 - Amendment 3 to the specification: a mandatory `security-auditor` review for security-sensitive changes with deterministic triggers (section 7.5), a scan record and reach list before any change (section 7.6), the `Scan record` and runtime evals RT-24 and RT-25.
 - Cross-platform support: CI runs the tests on Ubuntu, macOS and Windows (Python 3.11 to 3.15), `specgen` writes LF on every platform, and `tests/test_portability.py` guards encodings, shell use, platform-only imports and hardcoded POSIX paths.
+- Record schemas (`schemas/*.schema.json`) for the 11 records in spec section 7, generated from the spec table with a drift check, and `hivesos/schema.py`, a strict standard-library validator (no floats, no unsupported keywords, no references outside `schemas/`). 27 of 27 mutants killed.
 - One version source (`VERSION`) with `tests/test_version.py` checking the spec header, `CITATION.cff` and the changelog heading.
 - Pull request disclosure of model, harness, plugins and the real problem hit, and a search for existing pull requests.
 - Governance: a benevolent-dictator model in `GOVERNANCE.md`. Only the project lead merges, and agents propose.

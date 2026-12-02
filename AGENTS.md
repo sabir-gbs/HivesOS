@@ -18,7 +18,7 @@ python3 -m examples.lease_demo               # quickstart demo
 ## Layout
 
 - `HIVESOS.md` canonical spec. `hivesos/` code. `tests/` unit tests. `examples/` demos.
-- `registry/roles.json`, `policies/timeouts.json`, `docs/roles.md` are generated. Never edit them by hand.
+- `registry/roles.json`, `policies/timeouts.json`, `docs/roles.md` and `schemas/*.schema.json` are generated. Never edit them by hand.
 - `docs/` architecture, audit protocol, security model, plans, learnings.
 
 ## Rules

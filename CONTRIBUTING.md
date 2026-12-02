@@ -4,7 +4,7 @@ HivesOS is pre-release. Contributions are welcome, and the bar is evidence.
 
 ## Ground rules
 
-- [HIVESOS.md](HIVESOS.md) is the canonical specification. Open an issue before changing it. Generated files (`registry/roles.json`, `policies/timeouts.json`, `docs/roles.md`) come from `python3 -m hivesos.specgen` and are never edited by hand.
+- [HIVESOS.md](HIVESOS.md) is the canonical specification. Open an issue before changing it. Generated files (`registry/roles.json`, `policies/timeouts.json`, `docs/roles.md`, `schemas/*.schema.json`) come from `python3 -m hivesos.specgen` and are never edited by hand.
 - Python standard library only. A new dependency needs a written justification in the issue.
 - Tests first. Write the failing test, then the code. Budgets and counts use exact arithmetic (`Fraction`, `Decimal`), never floats.
 - Safety code (the lease store, and later the broker and adapters) needs one test per rule and a mutation check: copy the tree to a scratch directory, change one rule at a time, clear `__pycache__` or set `PYTHONDONTWRITEBYTECODE=1`, and confirm a test fails. A surviving mutant is a missing test.

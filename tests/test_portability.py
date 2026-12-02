@@ -15,7 +15,7 @@ from hivesos import specgen
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = [p for d in ("hivesos", "examples") for p in sorted((ROOT / d).rglob("*.py"))]
 POSIX_OR_WINDOWS_ONLY = {"fcntl", "pwd", "grp", "termios", "resource", "syslog", "msvcrt", "winreg", "_winapi"}
-GENERATED = ("registry/roles.json", "policies/timeouts.json", "docs/roles.md")
+GENERATED = ("registry/roles.json", "policies/timeouts.json", "docs/roles.md", "schemas/common.schema.json", "schemas/finding.schema.json")
 
 
 def calls(tree: ast.AST):
@@ -38,7 +38,8 @@ class GeneratedFileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(specgen, "ROOT", Path(tmp)), \
                 mock.patch.object(Path, "write_text", spy), mock.patch("builtins.print"):
             self.assertEqual(specgen.main([]), 0)
-        self.assertEqual(sorted(n for n, _, _ in written), ["roles.json", "roles.md", "timeouts.json"])
+        names = {n for n, _, _ in written}
+        self.assertTrue({"roles.json", "roles.md", "timeouts.json", "common.schema.json", "scan-record.schema.json"} <= names)
         for name, encoding, newline in written:
             self.assertEqual((encoding, newline), ("utf-8", "\n"), name)
 

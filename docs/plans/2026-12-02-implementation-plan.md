@@ -90,7 +90,7 @@ Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-
 | Stage | State | Evidence |
 |---|---|---|
 | S1 inventory and discovery | Not started | None |
-| S2 state store, leases, fencing | Store done (`hivesos/store.py`). Schemas and validator not started | 38 store tests, 19 of 19 mutants killed, concurrency test 25 of 25 runs |
+| S2 state store, leases, fencing | Store, record schemas and validator done (`hivesos/store.py`, `schemas/`, `hivesos/schema.py`). Schemas are a floor: only enums, hashes, timestamps, IDs, booleans and a few lists are typed, every other field is a non-empty string until an amendment types it | 38 store tests, 19 of 19 mutants killed, concurrency test 25 of 25 runs |
 | S3 registry, policy, qualification | Registry and timeout policy generation done. Catalog normalizer, qualification, session lock, agent generation not started | 30 tests, 5 of 5 mutants killed |
 | S4 to S9 | Not started | None |
 
