@@ -69,6 +69,7 @@ Three sequential rounds, ten criteria worth ten points each, a strict barrier be
 | Role registry (68 roles), generated from the spec with a drift check | Working, tested | `registry/roles.json`, `docs/roles.md` |
 | Timeout budgets in exact arithmetic (spec section 6) | Working, tested | `hivesos/budget.py` |
 | Lease state store: caps, idempotent launches, fencing tokens, crash quarantine, append-only events | Working, tested | `hivesos/store.py` |
+| Model catalog normalizer, qualification decisions (100% of required evals, regression veto), role selection that never falls back to another family or effort, and the session lock | Working, tested on fixtures. Live discovery needs the provider adapters | `hivesos/catalog.py`, `hivesos/session.py` |
 | Record schemas for the 11 section 7 records, generated from the spec, and a strict validator (integers and strings only, unknown keywords refused) | Working, tested | `schemas/`, `hivesos/schema.py` |
 | Model discovery and qualification, provider adapters, broker, audit loop, evidence manifests, release receipts | Planned | [build plan](docs/plans/2026-12-02-implementation-plan.md) |
 

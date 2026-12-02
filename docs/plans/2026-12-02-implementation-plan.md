@@ -91,7 +91,7 @@ Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-
 |---|---|---|
 | S1 inventory and discovery | Not started | None |
 | S2 state store, leases, fencing | Store, record schemas and validator done (`hivesos/store.py`, `schemas/`, `hivesos/schema.py`). Schemas are a floor: only enums, hashes, timestamps, IDs, booleans and a few lists are typed, every other field is a non-empty string until an amendment types it | 38 store tests, 19 of 19 mutants killed, concurrency test 25 of 25 runs |
-| S3 registry, policy, qualification | Registry and timeout policy generation done. Catalog normalizer, qualification, session lock, agent generation not started | 30 tests, 5 of 5 mutants killed |
+| S3 registry, policy, qualification | Registry and timeout policy generation, catalog normalizer, qualification decisions, role selection and the session lock done on fixtures (`hivesos/catalog.py`, `hivesos/session.py`). Live discovery and agent definition generation need the adapters (S4) and the live client documentation, so they are not started | 30 tests, 5 of 5 mutants killed; catalog 30 of 30 and session lock 18 of 18 mutants killed |
 | S4 to S9 | Not started | None |
 
 Store rules covered by component tests (inputs to RT-04, RT-05, RT-08, RT-18): root cap of 12 under 20 racing requests, per-provider, machine and exclusive-resource limits, idempotent launch intents, duplicate work package denial, depth 2, child priority and capacity reserve, parent stall detection, fencing tokens that only increase, stale holder rejection, release only on confirmed termination, no time-based expiry, crash quarantine by broker session, append-only events.
