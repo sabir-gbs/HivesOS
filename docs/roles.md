@@ -2,15 +2,15 @@
 
 # Role catalog
 
-66 roles from specification v1.0.0. This is a catalog, not a deployment: instantiate only the roles a task needs.
+68 roles from specification v1.0.0. This is a catalog, not a deployment: instantiate only the roles a task needs.
 
 | Provider | Family | Roles |
 |---|---|---:|
-| Claude Code | Sonnet | 24 |
+| Claude Code | Sonnet | 25 |
 | Claude Code | Opus | 16 |
 | Claude Code | Fable | 3 |
 | Codex | Astra | 6 |
-| Codex | Sol | 16 |
+| Codex | Sol | 17 |
 | Codex | Terra | 1 |
 
 ## Claude Code
@@ -55,6 +55,7 @@
 | `eval-designer` | Opus | HIGH | Strengthen acceptance specifications |
 | `eval-executor` | Sonnet | HIGH | Run locked evals and record raw results |
 | `evidence-collector` | Sonnet | HIGH | Collect traceable records |
+| `numerical-verifier` | Sonnet | XHIGH | Independently recompute and reconcile figures |
 | `opus-auditor` | Opus | HIGH | Primary independent audit and fact-check |
 | `architecture-auditor` | Opus | HIGH | Architecture review |
 | `completeness-auditor` | Sonnet | XHIGH | Requirements traceability |
@@ -77,6 +78,7 @@
 | `integration-test-worker` | Sol | HIGH | Cross-component tests |
 | `eval-verifier` | Sol | HIGH | Independently reproduce evidence |
 | `content-eval-verifier` | Sol | HIGH | Verify factual corrections against sources |
+| `numerical-analyst` | Sol | XHIGH | Compute every figure in executed code |
 | `sol-auditor` | Sol | XHIGH | Primary independent technical and evidence audit |
 | `security-auditor` | Astra | XHIGH | Specialist security review |
 | `performance-auditor` | Sol | XHIGH | Performance review |

@@ -15,9 +15,10 @@ Claude Code is the daily driver. The latest qualified Sonnet at XHIGH effort pla
 ## Why HivesOS
 
 - **One daily driver.** `main-orchestrator` is persistent Claude Code on Sonnet at XHIGH. Codex is a delegated execution environment, never a second master.
-- **Stable roles, discovered models.** 66 kebab-case roles. Model and effort are discovered and qualified at startup, never hardcoded in an instruction file.
+- **Stable roles, discovered models.** 68 kebab-case roles. Model and effort are discovered and qualified at startup, never hardcoded in an instruction file.
 - **Independent audits across labs.** `opus-auditor` (Claude) and `sol-auditor` (Codex) audit the same frozen snapshot without seeing each other. Judges adjudicate, workers fix, verifiers re-run the evals.
 - **Evidence, not assertions.** Every approved finding carries an objective acceptance eval. Verdicts bind to hashed evidence on an exact snapshot, and stale evidence is rejected.
+- **Numbers from code.** Every derived figure comes from executed, saved Python and is independently recomputed. Models never do the arithmetic.
 - **Three rounds, ten criteria.** Substantive work runs three sequential audit rounds, each scored on ten criteria, and ends in a release receipt.
 - **A hard concurrency ceiling.** At most 12 live subagents per root task across both providers, enforced by one broker rather than by convention.
 - **Subscription-first and fail closed.** No API billing, no secrets in prompts or logs, no publishing without authorization. A missing required model, auditor or budget blocks the work instead of degrading it silently.
@@ -41,7 +42,7 @@ See [docs/architecture.md](docs/architecture.md) for the components and the deci
 
 ## Roles
 
-The registry is a catalog of 66 roles, not a deployment of 66 agents. A task instantiates only the roles it needs. A few anchors:
+The registry is a catalog of 68 roles, not a deployment of 68 agents. A task instantiates only the roles it needs. A few anchors:
 
 | Role | Provider | Family | Effort |
 |---|---|---|---|
@@ -62,12 +63,12 @@ Three sequential rounds, ten criteria worth ten points each, a strict barrier be
 
 | Component | State | Where |
 |---|---|---|
-| Role registry (66 roles), generated from the spec with a drift check | Working, tested | `registry/roles.json`, `docs/roles.md` |
+| Role registry (68 roles), generated from the spec with a drift check | Working, tested | `registry/roles.json`, `docs/roles.md` |
 | Timeout budgets in exact arithmetic (spec section 6) | Working, tested | `hivesos/budget.py` |
 | Lease state store: caps, idempotent launches, fencing tokens, crash quarantine, append-only events | Working, tested | `hivesos/store.py` |
 | Model discovery and qualification, provider adapters, broker, audit loop, evidence manifests, release receipts | Planned | [build plan](docs/plans/2026-12-02-implementation-plan.md) |
 
-None of the 20 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
+None of the 21 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
 
 ## Quickstart
 

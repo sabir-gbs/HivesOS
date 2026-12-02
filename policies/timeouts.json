@@ -1,6 +1,6 @@
 {
   "spec_version": "1.0.0",
-  "source_sha256": "2bcb671be706ae1c2f02163ac1058b41ce1a079dd9dd5a0e0ed1a1d9cd566cb4",
+  "source_sha256": "1fa453e73b2ca060997c4e76e712c848761201a0013c52afcc5d9777632fd5dd",
   "profiles": {
     "Sonnet HIGH": {
       "soft": 10,
@@ -160,6 +160,8 @@
     "eval-verifier": "complex_evaluator",
     "content-eval-verifier": "complex_evaluator",
     "evidence-collector": "routine",
+    "numerical-analyst": "routine",
+    "numerical-verifier": "complex_evaluator",
     "opus-auditor": "auditor_judge",
     "sol-auditor": "auditor_judge",
     "security-auditor": "auditor_judge",

@@ -1,6 +1,6 @@
 # HivesOS implementation plan
 
-Date: 2026-12-02. Source of truth: [HIVESOS.md](../../HIVESOS.md) v1.0.0. This plan changes nothing in the spec. Where the spec is silent or inconsistent, the plan records a finding and the resolution, and the spec owner decides.
+Date: 2026-12-02. Source of truth: [HIVESOS.md](../../HIVESOS.md) v1.0.0. This plan changes nothing in the spec. The one exception is Amendment 1 (numerical analysis from executed code), applied on 2026-12-02 at the owner's direction and recorded in Appendix B of the spec. It has had no audit round yet. Where the spec is silent or inconsistent, the plan records a finding and the resolution, and the spec owner decides.
 
 ## 1. Status vocabulary
 
@@ -13,7 +13,7 @@ Every result is reported at exactly one level. Nothing is promoted without evide
 | LIVE_PASS | Passed against an authenticated installed client (spec section 13 step 2) |
 | BLOCKED | Cannot run until a named external condition is met |
 
-The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgement) for all 20 runtime evals. FAKE_PASS alone never counts as release evidence.
+The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgement) for all 21 runtime evals. FAKE_PASS alone never counts as release evidence.
 
 ## 2. Build constraints
 
@@ -29,8 +29,8 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | ID | Finding | Resolution and eval |
 |---|---|---|
 | F-01 | Section 6 worked examples annotate the overrides with comparison values that do not match the stated multipliers. Sol XHIGH hard 120 x 1.5 is 180, so "not 270" is wrong. Astra XHIGH hard 180 x 1.5 is 270, and 360 is the 2.0 value. The overrides themselves (180 and 240) are unaffected. | Propose replacing the two parentheticals. Eval: `tests/test_budget.py` asserts the computed values and the override values. |
-| F-02 | Section 6 names the multiplier class "complex engineering/evaluator" but maps no role to it. | Explicit role-to-class map generated into `policies/timeouts.json`; needs owner or judge approval. Eval: every one of the 66 roles has exactly one class. |
-| F-03 | 59 of 66 roles appear only as a registry row. No per-role tool allowlist, sandbox mode, allowed paths or output contract is defined. | Stage 3 defines a role profile schema and generates each profile. Needs owner review of defaults. |
+| F-02 | Section 6 names the multiplier class "complex engineering/evaluator" but maps no role to it. | Explicit role-to-class map generated into `policies/timeouts.json`; needs owner or judge approval. Amendment 1 roles: `numerical-verifier` is classed as an evaluator (1.25) and `numerical-analyst` as routine (1.0). Eval: every role in the registry has exactly one class. |
+| F-03 | 59 of 68 roles appear only as a registry row. No per-role tool allowlist, sandbox mode, allowed paths or output contract is defined. | Stage 3 defines a role profile schema and generates each profile. Needs owner review of defaults. |
 | F-04 | Spec ceiling is 12 concurrent subagents, the legacy Hives ceiling is 10. | The stricter value applies until cutover. |
 | F-05 | The documentation links in section 12 and the `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` setting are not verified in this environment. | Stage 4 verifies against installed client help and current documentation before relying on them. |
 | F-06 | Appendix A is a self-audit by the authoring assistant. Only its final hash is reproducible from this file; the final hash was recomputed and matches the text before Appendix A. | Appendix A is not release evidence. |
@@ -44,9 +44,9 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | S3 | Registry and timeout policy generated from the spec, model catalog normalizer, qualification cache, session lock, atomic agent generation | RT-01, RT-02, RT-03, RT-15 |
 | S4 | Broker and scheduler, Claude and Codex adapters (fake and real argv builders), computer-use adapter interface | RT-04, RT-05, RT-06, RT-07, RT-17 |
 | S5 | Timeout budgets, health states, crash reconciliation, isolation | RT-07, RT-08, RT-18, RT-19 |
-| S6 | Audit, eval and judge loop, evidence manifest, release receipt | RT-09, RT-10, RT-11, RT-12, RT-13, RT-20 |
+| S6 | Audit, eval and judge loop, evidence manifest, release receipt | RT-09, RT-10, RT-11, RT-12, RT-13, RT-20, RT-21 |
 | S7 | Content and computer-use profiles | RT-14, RT-15, RT-16 |
-| S8 | Fixture runner for RT-01 to RT-20 with fake adapters, plus adversarial tests | All, at FAKE_PASS |
+| S8 | Fixture runner for RT-01 to RT-21 with fake adapters, plus adversarial tests | All, at FAKE_PASS |
 | S9 | Authenticated canaries and cutover | All, at LIVE_PASS; cutover only on owner authorization |
 
 ## 5. Runtime eval readiness
@@ -57,6 +57,7 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | RT-14 | Fixture logic only | Yes | Fact-check by Opus and Sol on a seeded content fixture |
 | RT-16 | First case only (adapter absent, so blocked) | Second case needs a verified extension-free computer-use adapter | BLOCKED until the owner names the surface |
 | RT-20 | Deterministic loop with fake agents | Yes | Full live loop is the last eval to run |
+| RT-21 | Deterministic fixture with a fake analyst and verifier | Yes, for the model identity check | Needs a verified isolated numerical interpreter first |
 
 ## 6. Audit gates
 
@@ -76,7 +77,7 @@ Nothing outside this repository changes before cutover, so rollback before cutov
 
 ## 9. Stage status
 
-Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-01 to RT-20 all remain NOT_RUN until the broker (S4) and the fixture runner (S8) exist.
+Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-01 to RT-21 all remain NOT_RUN until the broker (S4) and the fixture runner (S8) exist.
 
 | Stage | State | Evidence |
 |---|---|---|

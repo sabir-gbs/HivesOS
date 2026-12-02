@@ -19,9 +19,9 @@ class RegistryTests(unittest.TestCase):
         self.roles = load_roles(ROOT / "registry" / "roles.json")
         self.by_id = {r.id: r for r in self.roles}
 
-    def test_66_unique_roles(self) -> None:
-        self.assertEqual(len(self.roles), 66)
-        self.assertEqual(len(self.by_id), 66)
+    def test_68_unique_roles(self) -> None:
+        self.assertEqual(len(self.roles), 68)
+        self.assertEqual(len(self.by_id), 68)
 
     def test_ids_are_stable_kebab_without_effort_or_version_suffix(self) -> None:
         for r in self.roles:
@@ -55,6 +55,12 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual((o.provider, o.family), ("Claude Code", "Opus"))
         self.assertEqual((s.provider, s.family), ("Codex", "Sol"))
 
+    def test_numerical_roles_exist_on_independent_providers(self) -> None:
+        a, v = self.by_id["numerical-analyst"], self.by_id["numerical-verifier"]
+        self.assertEqual((a.provider, a.family, a.effort), ("Codex", "Sol", "XHIGH"))
+        self.assertEqual((v.provider, v.family, v.effort), ("Claude Code", "Sonnet", "XHIGH"))
+        self.assertNotEqual(a.provider, v.provider)
+
     def test_no_terra_auditor_or_judge(self) -> None:
         for r in self.roles:
             if r.id.endswith(("-auditor", "-judge")):
@@ -87,12 +93,25 @@ class RolesDocTests(unittest.TestCase):
         self.assertEqual(md, specgen.build_roles_md(SPEC))
         for r in load_roles():
             self.assertIn(f"`{r.id}`", md)
-        self.assertIn("66 roles", md)
+        self.assertIn("68 roles", md)
 
     def test_markdown_has_no_dash_punctuation_the_house_style_forbids(self) -> None:
         md = specgen.build_roles_md(SPEC)
         self.assertNotIn("\u2014", md)
         self.assertNotIn("\u2013", md)
+
+
+class SpecTraceabilityTests(unittest.TestCase):
+    TRACE = SPEC.split("## 14. Requirement traceability")[1].split("## Appendix A")[0]
+
+    def test_every_runtime_eval_is_traced_and_every_trace_resolves(self) -> None:
+        defined = set(re.findall(r"^\| (RT-\d\d) \|", SPEC, re.M))
+        self.assertEqual(defined, set(re.findall(r"RT-\d\d", self.TRACE)))
+        self.assertEqual(len(defined), 21)
+
+    def test_numerical_requirement_maps_to_rt21(self) -> None:
+        row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-11"))
+        self.assertIn("RT-21", row)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,9 @@ OVERRIDE_ROLES = {
 }
 ESCALATION = {"technical-escalation-judge", "strategic-escalation-judge"}
 # Interpretation (plan finding F-02): the spec names "complex engineering/evaluator" but maps no roles.
-COMPLEX_EVALUATOR_EXTRA = {"debugging-worker", "eval-executor", "eval-verifier", "content-eval-verifier"}
+COMPLEX_EVALUATOR_EXTRA = {
+    "debugging-worker", "eval-executor", "eval-verifier", "content-eval-verifier", "numerical-verifier",
+}
 
 
 def parse_registry(spec: str) -> list[dict[str, str]]:

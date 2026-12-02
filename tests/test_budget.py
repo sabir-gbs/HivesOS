@@ -40,6 +40,10 @@ class BudgetTests(unittest.TestCase):
     def test_complex_engineering_gets_1_25_multiplier(self) -> None:
         self.assertEqual(sh("complex-worker")[0::2], (25, 75))  # Sonnet XHIGH 20/60
 
+    def test_numerical_roles_budgets(self) -> None:
+        self.assertEqual(sh("numerical-analyst")[0::2], (45, 120))  # Sol XHIGH, routine
+        self.assertEqual(sh("numerical-verifier")[0::2], (25, 75))  # Sonnet XHIGH 20/60 x 1.25, evaluator
+
     def test_idle_inspection_is_never_multiplied(self) -> None:
         self.assertEqual(sh("security-auditor")[1], 45)
         self.assertEqual(sh("complex-worker")[1], 15)
