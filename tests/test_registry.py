@@ -108,7 +108,7 @@ class SpecTraceabilityTests(unittest.TestCase):
     def test_every_runtime_eval_is_traced_and_every_trace_resolves(self) -> None:
         defined = set(re.findall(r"^\| (RT-\d\d) \|", SPEC, re.M))
         self.assertEqual(defined, set(re.findall(r"RT-\d\d", self.TRACE)))
-        self.assertEqual(len(defined), 26)
+        self.assertEqual(len(defined), 27)
 
     def test_numerical_requirement_maps_to_rt21(self) -> None:
         row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-11"))
@@ -129,6 +129,20 @@ class SpecTraceabilityTests(unittest.TestCase):
     def test_scan_requirement_maps_to_rt25(self) -> None:
         row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-15"))
         self.assertIn("RT-25", row)
+
+    def test_cli_only_requirement_maps_to_rt27(self) -> None:
+        row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-17"))
+        self.assertIn("RT-27", row)
+
+    def test_spec_forbids_api_keys_for_every_agent_and_removes_the_api_catalog_option(self) -> None:
+        sec = SPEC.split("### 4.2 Provider CLIs only")[1].split("## 5. ")[0]
+        for needle in ("every agent at every depth", "No agent, adapter, script or test uses an API key", "Child environments are built, not inherited",
+                       "Preflight blocks", "`BLOCKED`", "No fallback", "Unknown means blocked", "never its value", "provider SDK"):
+            self.assertIn(needle, sec)
+        normative = SPEC.split("## Appendix A")[0]  # the amendment record and the old audit quote the replaced text
+        self.assertNotIn("Default to existing authenticated subscriptions", normative)
+        self.assertIn("never through an API key", normative)
+        self.assertNotIn("Models API catalog is optional metadata", normative)
 
     def test_platform_requirement_maps_to_rt26(self) -> None:
         row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-16"))

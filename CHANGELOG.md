@@ -20,6 +20,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - One version source (`VERSION`) with `tests/test_version.py` checking the spec header, `CITATION.cff` and the changelog heading.
 - Pull request disclosure of model, harness, plugins and the real problem hit, and a search for existing pull requests.
 - Amendment 4 to the specification: HivesOS runs on macOS, Linux and Windows (section 4.1): argument lists and never a shell, one platform adapter for process-tree control, UTF-8 with LF, platform case rules, per-platform qualification with `BLOCKED` where unverified, and a receipt that claims only the platforms that passed. Runtime eval RT-26.
+- Amendment 5 to the specification: provider CLIs only, never API keys, for every agent at every depth (section 4.2). The optional Anthropic Models API catalog is removed. Preflight blocks on any credential, routing setting or unknown auth mode, and a rate limit never falls back to an API. Runtime eval RT-27.
+- `hivesos/argv.py`: exact argument lists and clean child environments for the Claude Code and Codex CLIs, built only from flags and values read from the installed clients and the official documentation. API keys, tokens, endpoints and model overrides never reach a child. `tests/test_cli_only.py` fails the build on a provider SDK, a model-API host or a credential read.
+- `docs/api-references/`: six ApiReference records (Claude Code headless call, environment variables and subagent frontmatter, Codex exec, Codex API-key variables, Codex app-server model list) with official URL, retrieval time, content hash and the enums read. Resolves plan finding F-05. Every flag and variable in `hivesos/argv.py` must be named in a record: `tests/test_api_references.py`.
 - Governance: a benevolent-dictator model in `GOVERNANCE.md`. Only the project lead merges, and agents propose.
 - License: code under AGPL-3.0-or-later and the specification and documentation under CC BY-SA 4.0, with sharing-back and attribution terms in `NOTICE`. Every Python file carries an SPDX header.
 - Runnable quickstart `examples/lease_demo.py`.
@@ -28,4 +31,4 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Not yet implemented
 
-Model discovery and qualification, provider adapters, the broker and scheduler, the audit, eval and judge loop, release receipts, and all 26 runtime acceptance evals. See [docs/plans](docs/plans/2026-12-02-implementation-plan.md).
+Model discovery and qualification, provider adapters, the broker and scheduler, the audit, eval and judge loop, release receipts, and all 27 runtime acceptance evals. See [docs/plans](docs/plans/2026-12-02-implementation-plan.md).

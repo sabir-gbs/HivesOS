@@ -1,6 +1,6 @@
 # HivesOS implementation plan
 
-Date: 2026-12-02. Source of truth: [HIVESOS.md](../../HIVESOS.md) v1.0.0. This plan changes nothing in the spec. The exceptions are Amendment 1 (numerical analysis from executed code), Amendment 2 (no guessing, and live official API documentation) and Amendment 3 (mandatory security review, and a scan before any change) and Amendment 4 (macOS, Linux and Windows), applied on 2026-12-02 at the owner's direction and recorded in Appendix B of the spec. None has had an audit round yet. Where the spec is silent or inconsistent, the plan records a finding and the resolution, and the spec owner decides.
+Date: 2026-12-02. Source of truth: [HIVESOS.md](../../HIVESOS.md) v1.0.0. This plan changes nothing in the spec. The exceptions are Amendment 1 (numerical analysis from executed code), Amendment 2 (no guessing, and live official API documentation) and Amendment 3 (mandatory security review, and a scan before any change) Amendment 4 (macOS, Linux and Windows) and Amendment 5 (provider CLIs only, never API keys), applied on 2026-12-02 at the owner's direction and recorded in Appendix B of the spec. None has had an audit round yet. Where the spec is silent or inconsistent, the plan records a finding and the resolution, and the spec owner decides.
 
 ## 1. Status vocabulary
 
@@ -13,7 +13,7 @@ Every result is reported at exactly one level. Nothing is promoted without evide
 | LIVE_PASS | Passed against an authenticated installed client (spec section 13 step 2) |
 | BLOCKED | Cannot run until a named external condition is met |
 
-The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgement) for all 26 runtime evals. FAKE_PASS alone never counts as release evidence.
+The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgement) for all 27 runtime evals. FAKE_PASS alone never counts as release evidence.
 
 ## 2. Build constraints
 
@@ -34,7 +34,7 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | F-02 | Section 6 names the multiplier class "complex engineering/evaluator" but maps no role to it. | Explicit role-to-class map generated into `policies/timeouts.json`; needs owner or judge approval. Amendment 1 roles: `numerical-verifier` is classed as an evaluator (1.25) and `numerical-analyst` as routine (1.0). Eval: every role in the registry has exactly one class. |
 | F-03 | 59 of 68 roles appear only as a registry row. No per-role tool allowlist, sandbox mode, allowed paths or output contract is defined. | Stage 3 defines a role profile schema and generates each profile. Needs owner review of defaults. |
 | F-04 | Spec ceiling is 12 concurrent subagents, the legacy Hives ceiling is 10. | The stricter value applies until cutover. |
-| F-05 | The documentation links in section 12 and the `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` setting are not verified in this environment. | Stage 4 verifies against installed client help and current documentation before relying on them. |
+| F-05 | The documentation links in section 12 and the `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` setting are not verified in this environment. | Resolved 2026-12-02 for the setting: the official environment variable page documents `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` (requires v2.1.217 or later) and `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, and the installed client is 2.1.334. The records are in `docs/api-references/`. The other section 12 links are checked when their stage needs them. |
 | F-06 | Appendix A is a self-audit by the authoring assistant. Only its final hash is reproducible from this file; the final hash was recomputed and matches the text before Appendix A. | Appendix A is not release evidence. |
 
 ## 4. Stages (spec section 11 sequence)
@@ -44,11 +44,11 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | S1 | Read-only inventory and dry-run discovery tool | RT-01, RT-02 |
 | S2 | JSON schemas, validator, SQLite WAL state store, append-only event log, leases with fencing tokens and idempotency keys | RT-04, RT-05, RT-08, RT-10, RT-11, RT-18 |
 | S3 | Registry and timeout policy generated from the spec, model catalog normalizer, qualification cache, session lock, atomic agent generation | RT-01, RT-02, RT-03, RT-15 |
-| S4 | Broker and scheduler, Claude and Codex adapters (fake and real argv builders), computer-use adapter interface, the platform adapter for process-tree control | RT-04, RT-05, RT-06, RT-07, RT-17, RT-23, RT-26 |
+| S4 | Broker and scheduler, Claude and Codex adapters (fake and real argv builders), computer-use adapter interface, the platform adapter for process-tree control | RT-04, RT-05, RT-06, RT-07, RT-17, RT-23, RT-26, RT-27 |
 | S5 | Timeout budgets, health states, crash reconciliation, isolation | RT-07, RT-08, RT-18, RT-19 |
 | S6 | Audit, eval and judge loop, evidence manifest, release receipt, security triggers, scan record check | RT-09, RT-10, RT-11, RT-12, RT-13, RT-20, RT-21, RT-22, RT-24, RT-25 |
 | S7 | Content and computer-use profiles | RT-14, RT-15, RT-16 |
-| S8 | Fixture runner for RT-01 to RT-26 with fake adapters, plus adversarial tests | All, at FAKE_PASS |
+| S8 | Fixture runner for RT-01 to RT-27 with fake adapters, plus adversarial tests | All, at FAKE_PASS |
 | S9 | Authenticated canaries and cutover | All, at LIVE_PASS; cutover only on owner authorization |
 | S10 | One-line Claude Code skill install with instructions on GitHub, built after all other stages. The install mechanism is checked against the live official Claude Code documentation first | None (packaging) |
 | S11 | Rust implementation of the scripts, after 1.0.0, for speed and resource use. It reads the same files and state and passes the same conformance tests | The same runtime evals |
@@ -66,6 +66,7 @@ The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgem
 | RT-23 | Local stand-in documentation server | Yes, plus a live read of the official pages | Official documentation is read live, never from memory |
 | RT-24 | Seeded diffs and a fake `security-auditor` | Yes, for the model identity check | Trigger matching is code, so the whole eval runs without a model except the review itself |
 | RT-25 | Seeded worker diffs and scan records | No | Fully deterministic: hashes, search counts and the reach-list comparison are code |
+| RT-27 | A seeded environment, a seeded CLI configuration and a source scan | No | Fully deterministic. Reading the real CLI configuration for an API-key helper needs the live client documentation first |
 | RT-26 | Stub tools and stub process trees, run once per OS | No | Needs a run on each of macOS, Linux and Windows. A platform that was not run is NOT_RUN. CI covers the stubs, the owner's hosts cover the real tools |
 
 ## 6. Audit gates
@@ -86,14 +87,15 @@ Nothing outside this repository changes before cutover, so rollback before cutov
 
 ## 9. Stage status
 
-Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-01 to RT-26 all remain NOT_RUN until the broker (S4) and the fixture runner (S8) exist.
+Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-01 to RT-27 all remain NOT_RUN until the broker (S4) and the fixture runner (S8) exist.
 
 | Stage | State | Evidence |
 |---|---|---|
 | S1 inventory and discovery | Not started | None |
 | S2 state store, leases, fencing | Store, record schemas and validator done (`hivesos/store.py`, `schemas/`, `hivesos/schema.py`). Schemas are a floor: only enums, hashes, timestamps, IDs, booleans and a few lists are typed, every other field is a non-empty string until an amendment types it | 38 store tests, 19 of 19 mutants killed, concurrency test 25 of 25 runs |
 | S3 registry, policy, qualification | Registry and timeout policy generation, catalog normalizer, qualification decisions, role selection and the session lock done on fixtures (`hivesos/catalog.py`, `hivesos/session.py`). Live discovery and agent definition generation need the adapters (S4) and the live client documentation, so they are not started | 30 tests, 5 of 5 mutants killed; catalog 30 of 30 and session lock 18 of 18 mutants killed |
-| S4 to S9 | Not started | None |
+| S4 | Started. Documentation read live and recorded as six ApiReference records (`docs/api-references/`). `hivesos/argv.py` builds exact Claude Code and Codex command lines and clean child environments, and `tests/test_cli_only.py` enforces the CLI-only rule. Not started: the platform adapter, the broker, the fake and real adapters, auth-mode reading (it needs its own ApiReference first), discovery | 203 tests. argv 27 of 27 mutants killed, reference traceability 14 of 14 |
+| S5 to S9 | Not started | None |
 
 Store rules covered by component tests (inputs to RT-04, RT-05, RT-08, RT-18): root cap of 12 under 20 racing requests, per-provider, machine and exclusive-resource limits, idempotent launch intents, duplicate work package denial, depth 2, child priority and capacity reserve, parent stall detection, fencing tokens that only increase, stale holder rejection, release only on confirmed termination, no time-based expiry, crash quarantine by broker session, append-only events.
 

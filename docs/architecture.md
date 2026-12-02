@@ -66,6 +66,6 @@ To keep that port straightforward, these are the contracts any implementation ho
 | Record validator: a strict subset of JSON Schema 2020-12 that refuses floats and any keyword it does not implement | `hivesos/schema.py` |
 | State store schema, triggers and fencing semantics | `hivesos/store.py` (`_SCHEMA`) |
 | Record schemas (planned) | `schemas/` |
-| Conformance tests: runtime evals RT-01 to RT-26 and the store rule tests | `HIVESOS.md` section 13, `tests/` |
+| Conformance tests: runtime evals RT-01 to RT-27 and the store rule tests | `HIVESOS.md` section 13, `tests/` |
 
 A Rust implementation must read the same files and state and pass the same conformance tests.

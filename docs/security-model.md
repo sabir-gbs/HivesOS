@@ -4,7 +4,10 @@ The guarantees HivesOS is specified to enforce. Section numbers refer to [HIVESO
 
 ## Billing and access
 
-- Agents run on existing subscriptions through the installed clients. No provider API calls, no API keys, no automatic charges, no paid upgrades. (1)
+- Every agent at every depth runs through the provider's own CLI under the owner's subscription login. No provider API calls, no API keys or tokens, no custom endpoints, no provider SDKs, no automatic charges, no paid upgrades (owner rule, 2026-12-02; spec section 4.2). (1, 4.2)
+- A child process gets a built environment: `hivesos/argv.py` removes every credential, routing and model-override variable the official documentation names, in any letter case. Preflight blocks on any such variable in the parent, and on an unreadable auth mode, and reports names, never values.
+- A rate limit never falls back to an API. The role waits or is blocked.
+- `tests/test_cli_only.py` fails the build on a provider SDK import, a model-API host, or a credential variable read outside the one stripping module.
 - Quota that cannot be read stays unknown. It is never invented from a plan price. (3)
 - No automatic CLI updates, no changes to global settings, no browser-extension installs. (4)
 

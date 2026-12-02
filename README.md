@@ -70,10 +70,11 @@ Three sequential rounds, ten criteria worth ten points each, a strict barrier be
 | Timeout budgets in exact arithmetic (spec section 6) | Working, tested | `hivesos/budget.py` |
 | Lease state store: caps, idempotent launches, fencing tokens, crash quarantine, append-only events | Working, tested | `hivesos/store.py` |
 | Model catalog normalizer, qualification decisions (100% of required evals, regression veto), role selection that never falls back to another family or effort, and the session lock | Working, tested on fixtures. Live discovery needs the provider adapters | `hivesos/catalog.py`, `hivesos/session.py` |
+| Exact command lines and clean child environments for the Claude Code and Codex CLIs, with every flag traced to a recorded official-documentation read. API keys never reach a child | Working, tested. No live call has been made | `hivesos/argv.py`, `docs/api-references/` |
 | Record schemas for the 11 section 7 records, generated from the spec, and a strict validator (integers and strings only, unknown keywords refused) | Working, tested | `schemas/`, `hivesos/schema.py` |
 | Model discovery and qualification, provider adapters, broker, audit loop, evidence manifests, release receipts | Planned | [build plan](docs/plans/2026-12-02-implementation-plan.md) |
 
-None of the 26 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
+None of the 27 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
 
 ## Quickstart
 
