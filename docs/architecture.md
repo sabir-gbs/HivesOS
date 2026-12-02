@@ -65,6 +65,6 @@ To keep that port straightforward, these are the contracts any implementation ho
 | Role registry, timeout policy and role catalog, generated from the specification | `registry/`, `policies/`, `docs/roles.md` |
 | State store schema, triggers and fencing semantics | `hivesos/store.py` (`_SCHEMA`) |
 | Record schemas (planned) | `schemas/` |
-| Conformance tests: runtime evals RT-01 to RT-23 and the store rule tests | `HIVESOS.md` section 13, `tests/` |
+| Conformance tests: runtime evals RT-01 to RT-25 and the store rule tests | `HIVESOS.md` section 13, `tests/` |
 
 A Rust implementation must read the same files and state and pass the same conformance tests.

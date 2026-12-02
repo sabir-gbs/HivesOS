@@ -25,6 +25,7 @@ python3 -m examples.lease_demo               # quickstart demo
 
 - `HIVESOS.md` is owner-controlled. Do not edit it. Propose spec changes in an issue.
 - Standard library only. Do not add dependencies.
+- Portable by default: macOS, Linux and Windows. Name every file encoding, write generated files with `newline="\n"`, pass argument lists and never shell strings, and keep POSIX-only or Windows-only calls behind one platform adapter. Run `python3 -m unittest discover -s tests -t .` on all three through CI before asking for a merge. `tests/test_portability.py` enforces the source rules.
 - Test first. Safety code (`hivesos/store.py` and later the broker and adapters) needs one test per rule and must survive a mutation check run in a scratch copy with the bytecode cache cleared.
 - Use `Fraction` or `Decimal` for budgets and counts. No floats.
 - This repository is public. Never commit secrets, tokens, account identifiers, absolute home-directory paths, session logs or private inventories.

@@ -13,6 +13,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Lease state store (`hivesos/store.py`): root, provider, machine and resource limits, idempotent launch intents, depth limit, fencing tokens, release only on confirmed termination, crash quarantine, append-only event log.
 - Amendment 1 to the specification: `numerical-analyst` and `numerical-verifier` roles, the computed-figures rule (section 7.2), the `Calculation` evidence record and runtime eval RT-21. Every derived number comes from executed, saved code and is independently recomputed.
 - Amendment 2 to the specification: the strict no-guessing rule (section 7.3), the live official documentation rule for every API call (section 7.4), the `ApiReference` record and runtime evals RT-22 and RT-23.
+- Amendment 3 to the specification: a mandatory `security-auditor` review for security-sensitive changes with deterministic triggers (section 7.5), a scan record and reach list before any change (section 7.6), the `Scan record` and runtime evals RT-24 and RT-25.
+- Cross-platform support: CI runs the tests on Ubuntu, macOS and Windows (Python 3.11 to 3.15), `specgen` writes LF on every platform, and `tests/test_portability.py` guards encodings, shell use, platform-only imports and hardcoded POSIX paths.
+- One version source (`VERSION`) with `tests/test_version.py` checking the spec header, `CITATION.cff` and the changelog heading.
+- Pull request disclosure of model, harness, plugins and the real problem hit, and a search for existing pull requests.
 - Governance: a benevolent-dictator model in `GOVERNANCE.md`. Only the project lead merges, and agents propose.
 - License: code under AGPL-3.0-or-later and the specification and documentation under CC BY-SA 4.0, with sharing-back and attribution terms in `NOTICE`. Every Python file carries an SPDX header.
 - Runnable quickstart `examples/lease_demo.py`.
@@ -21,4 +25,4 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Not yet implemented
 
-Model discovery and qualification, provider adapters, the broker and scheduler, the audit, eval and judge loop, release receipts, and all 23 runtime acceptance evals. See [docs/plans](docs/plans/2026-12-02-implementation-plan.md).
+Model discovery and qualification, provider adapters, the broker and scheduler, the audit, eval and judge loop, release receipts, and all 25 runtime acceptance evals. See [docs/plans](docs/plans/2026-12-02-implementation-plan.md).

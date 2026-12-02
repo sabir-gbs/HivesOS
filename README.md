@@ -71,11 +71,11 @@ Three sequential rounds, ten criteria worth ten points each, a strict barrier be
 | Lease state store: caps, idempotent launches, fencing tokens, crash quarantine, append-only events | Working, tested | `hivesos/store.py` |
 | Model discovery and qualification, provider adapters, broker, audit loop, evidence manifests, release receipts | Planned | [build plan](docs/plans/2026-12-02-implementation-plan.md) |
 
-None of the 23 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
+None of the 25 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
 
 ## Quickstart
 
-Requires Python 3.11 or newer. No third-party packages.
+Requires Python 3.11 or newer. No third-party packages. Runs on macOS, Linux and Windows; CI runs the tests on all three. On Windows, use `py -3` or `python` where these commands say `python3`.
 
 ```bash
 git clone https://github.com/sabir-gbs/HivesOS.git

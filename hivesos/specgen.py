@@ -167,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
                 drift = True
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text, encoding="utf-8", newline="\n")
             print(f"wrote {rel}")
     return 1 if drift else 0
 

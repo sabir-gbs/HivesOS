@@ -108,7 +108,7 @@ class SpecTraceabilityTests(unittest.TestCase):
     def test_every_runtime_eval_is_traced_and_every_trace_resolves(self) -> None:
         defined = set(re.findall(r"^\| (RT-\d\d) \|", SPEC, re.M))
         self.assertEqual(defined, set(re.findall(r"RT-\d\d", self.TRACE)))
-        self.assertEqual(len(defined), 23)
+        self.assertEqual(len(defined), 25)
 
     def test_numerical_requirement_maps_to_rt21(self) -> None:
         row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-11"))
@@ -122,13 +122,35 @@ class SpecTraceabilityTests(unittest.TestCase):
         row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-13"))
         self.assertIn("RT-23", row)
 
+    def test_security_requirement_maps_to_rt24(self) -> None:
+        row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-14"))
+        self.assertIn("RT-24", row)
+
+    def test_scan_requirement_maps_to_rt25(self) -> None:
+        row = next(ln for ln in self.TRACE.splitlines() if ln.startswith("| REQ-15"))
+        self.assertIn("RT-25", row)
+
+    def test_spec_makes_security_review_mandatory_for_sensitive_changes(self) -> None:
+        sec = SPEC.split("### 7.5 Security review")[1].split("### 7.6 ")[0]
+        for needle in ("`security-auditor`", "in addition to `opus-auditor` and `sol-auditor`", "policies/security-triggers.json",
+                       "Fail closed", "opposite", "BLOCKED"):
+            self.assertIn(needle, sec)
+
+    def test_spec_requires_a_scan_record_before_any_change(self) -> None:
+        sec = SPEC.split("### 7.6 Scan before change")[1].split("## 8. ")[0]
+        for needle in ("Scan record", "reach list", "smallest complete change", "needs-evidence", "SHA-256"):
+            self.assertIn(needle, sec)
+        self.assertIn("| Scan record |", SPEC)
+        self.assertIn("scan record ID", SPEC)
+        self.assertIn("scan-record", SPEC)
+
     def test_spec_forbids_guessing_and_demands_grounding(self) -> None:
         sec = SPEC.split("### 7.3 Grounding")[1].split("### 7.4 ")[0]
         for needle in ("No agent guesses", "grounded in a recorded source", "`unknown`", "`hypothesis`", "mandatory failure"):
             self.assertIn(needle, sec)
 
     def test_spec_requires_live_official_documentation_before_api_calls(self) -> None:
-        sec = SPEC.split("### 7.4 External API calls")[1].split("## 8. ")[0]
+        sec = SPEC.split("### 7.4 External API calls")[1].split("### 7.5 ")[0]
         for needle in ("latest official documentation", "read live in the current task", "Fail closed", "ApiReference"):
             self.assertIn(needle, sec)
 

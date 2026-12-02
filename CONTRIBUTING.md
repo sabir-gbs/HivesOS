@@ -25,7 +25,8 @@ HivesOS is pre-release. Contributions are welcome, and the bar is evidence.
    ```
 
 3. Update `CHANGELOG.md` and any affected docs.
-4. Open a pull request using the template. Paste the commands you ran and their output.
+4. Open a pull request using the template. Paste the commands you ran and their output. The template also asks you to disclose the model, harness version and plugins used, to write the summary yourself, to name the real problem you hit, and to show your search for existing pull requests. Bulk or speculative pull requests are closed.
+5. Keep it portable: the tests run on macOS, Linux and Windows in CI. Name every file encoding, write generated files with `newline="\n"`, pass argument lists instead of shell strings, and keep POSIX-only or Windows-only calls out of `hivesos/`.
 
 ## Commit messages
 
