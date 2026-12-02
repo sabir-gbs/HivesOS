@@ -1,0 +1,468 @@
+{
+  "spec_version": "1.0.0",
+  "source_sha256": "2bcb671be706ae1c2f02163ac1058b41ce1a079dd9dd5a0e0ed1a1d9cd566cb4",
+  "roles": [
+    {
+      "id": "main-orchestrator",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Plan, route, track and gate every root task"
+    },
+    {
+      "id": "swarm-lead",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Coordinate bounded sub-swarm"
+    },
+    {
+      "id": "resource-manager",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Quota and critical-path allocation"
+    },
+    {
+      "id": "system-architect",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Architecture and design decisions"
+    },
+    {
+      "id": "database-architect",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Data integrity and schema design"
+    },
+    {
+      "id": "planner",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Decompose work and dependencies"
+    },
+    {
+      "id": "requirements-analyst",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Trace requirements and acceptance"
+    },
+    {
+      "id": "spec-writer",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "MEDIUM",
+      "scope": "Detailed technical specifications"
+    },
+    {
+      "id": "researcher",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Source discovery and synthesis"
+    },
+    {
+      "id": "codebase-explorer",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Read-only repository mapping"
+    },
+    {
+      "id": "feasibility-analyst",
+      "provider": "Codex",
+      "family": "Astra",
+      "effort": "HIGH",
+      "scope": "Independent technical trade-offs"
+    },
+    {
+      "id": "general-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Well-scoped changes"
+    },
+    {
+      "id": "complex-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Multi-step implementation"
+    },
+    {
+      "id": "frontend-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Routine frontend coding"
+    },
+    {
+      "id": "complex-frontend-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Complex UI logic and state"
+    },
+    {
+      "id": "backend-worker",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "XHIGH",
+      "scope": "Backend implementation"
+    },
+    {
+      "id": "api-worker",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "HIGH",
+      "scope": "API contracts and implementation"
+    },
+    {
+      "id": "database-worker",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "XHIGH",
+      "scope": "Queries and schema changes"
+    },
+    {
+      "id": "complex-engineering-worker",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "MEDIUM",
+      "scope": "Hard cross-file engineering"
+    },
+    {
+      "id": "refactoring-worker",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "MEDIUM",
+      "scope": "Behavior-preserving refactoring"
+    },
+    {
+      "id": "debugging-worker",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "MAX",
+      "scope": "Difficult targeted debugging"
+    },
+    {
+      "id": "root-cause-analyst",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Systemic failure analysis"
+    },
+    {
+      "id": "devops-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Build, CI/CD, infrastructure"
+    },
+    {
+      "id": "performance-worker",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "XHIGH",
+      "scope": "Profiling and performance changes"
+    },
+    {
+      "id": "security-worker",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Security remediation"
+    },
+    {
+      "id": "migration-worker",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "MEDIUM",
+      "scope": "Safe migrations and compatibility"
+    },
+    {
+      "id": "dependency-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Dependency changes"
+    },
+    {
+      "id": "documentation-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Technical documentation"
+    },
+    {
+      "id": "remediation-worker",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "HIGH",
+      "scope": "Bounded approved fixes"
+    },
+    {
+      "id": "ui-ux-designer",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Design and usability decisions"
+    },
+    {
+      "id": "design-to-code-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Implement interface designs"
+    },
+    {
+      "id": "accessibility-worker",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "XHIGH",
+      "scope": "Accessibility implementation"
+    },
+    {
+      "id": "content-strategist",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Audience, positioning, objectives"
+    },
+    {
+      "id": "content-researcher",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Primary-source research"
+    },
+    {
+      "id": "content-writer",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Nuanced writing; best qualified Claude selector"
+    },
+    {
+      "id": "creative-writer",
+      "provider": "Claude Code",
+      "family": "Fable",
+      "effort": "HIGH",
+      "scope": "Narrative; qualified Claude selector"
+    },
+    {
+      "id": "copywriter",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Persuasive, accurate copy"
+    },
+    {
+      "id": "content-editor",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Structure, clarity and style"
+    },
+    {
+      "id": "brand-voice-editor",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Nuance and brand voice"
+    },
+    {
+      "id": "content-remediation-worker",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Approved factual/editorial corrections"
+    },
+    {
+      "id": "content-repurposing-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Format/channel adaptation"
+    },
+    {
+      "id": "unit-test-worker",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "MEDIUM",
+      "scope": "Targeted test construction"
+    },
+    {
+      "id": "integration-test-worker",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "HIGH",
+      "scope": "Cross-component tests"
+    },
+    {
+      "id": "e2e-test-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "End-to-end workflow tests"
+    },
+    {
+      "id": "regression-test-worker",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Existing behavior checks"
+    },
+    {
+      "id": "eval-designer",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Strengthen acceptance specifications"
+    },
+    {
+      "id": "eval-executor",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Run locked evals and record raw results"
+    },
+    {
+      "id": "eval-verifier",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "HIGH",
+      "scope": "Independently reproduce evidence"
+    },
+    {
+      "id": "content-eval-verifier",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "HIGH",
+      "scope": "Verify factual corrections against sources"
+    },
+    {
+      "id": "evidence-collector",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "HIGH",
+      "scope": "Collect traceable records"
+    },
+    {
+      "id": "opus-auditor",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Primary independent audit and fact-check"
+    },
+    {
+      "id": "sol-auditor",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "XHIGH",
+      "scope": "Primary independent technical and evidence audit"
+    },
+    {
+      "id": "security-auditor",
+      "provider": "Codex",
+      "family": "Astra",
+      "effort": "XHIGH",
+      "scope": "Specialist security review"
+    },
+    {
+      "id": "architecture-auditor",
+      "provider": "Claude Code",
+      "family": "Opus",
+      "effort": "HIGH",
+      "scope": "Architecture review"
+    },
+    {
+      "id": "performance-auditor",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "XHIGH",
+      "scope": "Performance review"
+    },
+    {
+      "id": "completeness-auditor",
+      "provider": "Claude Code",
+      "family": "Sonnet",
+      "effort": "XHIGH",
+      "scope": "Requirements traceability"
+    },
+    {
+      "id": "integration-auditor",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "XHIGH",
+      "scope": "Integration review"
+    },
+    {
+      "id": "consistency-auditor",
+      "provider": "Codex",
+      "family": "Astra",
+      "effort": "XHIGH",
+      "scope": "Cross-system consistency"
+    },
+    {
+      "id": "test-coverage-auditor",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "HIGH",
+      "scope": "Missing tests and edge cases"
+    },
+    {
+      "id": "eval-auditor",
+      "provider": "Codex",
+      "family": "Sol",
+      "effort": "XHIGH",
+      "scope": "Eval adequacy and gaming risks"
+    },
+    {
+      "id": "astra-judge",
+      "provider": "Codex",
+      "family": "Astra",
+      "effort": "XHIGH",
+      "scope": "Primary technical/factual adjudication"
+    },
+    {
+      "id": "fable-judge",
+      "provider": "Claude Code",
+      "family": "Fable",
+      "effort": "HIGH",
+      "scope": "Strategic/editorial adjudication"
+    },
+    {
+      "id": "technical-escalation-judge",
+      "provider": "Codex",
+      "family": "Astra",
+      "effort": "MAX",
+      "scope": "Exceptional unresolved technical disputes"
+    },
+    {
+      "id": "strategic-escalation-judge",
+      "provider": "Claude Code",
+      "family": "Fable",
+      "effort": "XHIGH",
+      "scope": "Exceptional strategic disputes"
+    },
+    {
+      "id": "release-judge",
+      "provider": "Codex",
+      "family": "Astra",
+      "effort": "XHIGH",
+      "scope": "Independent technical release gate"
+    },
+    {
+      "id": "computer-use-worker",
+      "provider": "Codex",
+      "family": "Terra",
+      "effort": "MAX",
+      "scope": "Authorized GUI/browser operations, screenshots and GUI tests only"
+    }
+  ]
+}

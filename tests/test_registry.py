@@ -1,0 +1,85 @@
+"""Registry invariants from HIVESOS.md sections 1, 2 and 9, plus a drift guard against the spec."""
+import json
+import re
+import unittest
+from pathlib import Path
+
+from hivesos import specgen
+from hivesos.registry import load_roles
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC = (ROOT / "HIVESOS.md").read_text(encoding="utf-8")
+KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+CLAUDE_FAMILIES = {"Sonnet", "Opus", "Fable"}
+CODEX_FAMILIES = {"Sol", "Astra", "Terra"}
+
+
+class RegistryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.roles = load_roles(ROOT / "registry" / "roles.json")
+        self.by_id = {r.id: r for r in self.roles}
+
+    def test_66_unique_roles(self) -> None:
+        self.assertEqual(len(self.roles), 66)
+        self.assertEqual(len(self.by_id), 66)
+
+    def test_ids_are_stable_kebab_without_effort_or_version_suffix(self) -> None:
+        for r in self.roles:
+            self.assertRegex(r.id, KEBAB)
+            self.assertIsNone(re.search(r"-(low|medium|high|xhigh|max)$", r.id), r.id)
+            self.assertIsNone(re.search(r"\d+\.\d+", r.id), r.id)
+
+    def test_provider_family_mapping(self) -> None:
+        for r in self.roles:
+            allowed = CLAUDE_FAMILIES if r.provider == "Claude Code" else CODEX_FAMILIES
+            self.assertIn(r.family, allowed, r.id)
+            self.assertIn(r.provider, {"Claude Code", "Codex"}, r.id)
+
+    def test_terra_is_only_the_computer_use_worker_at_max(self) -> None:
+        terra = [r for r in self.roles if r.family == "Terra"]
+        self.assertEqual([r.id for r in terra], ["computer-use-worker"])
+        self.assertEqual(terra[0].effort, "MAX")
+
+    def test_content_writing_roles_are_claude_only_except_the_sol_verifier(self) -> None:
+        prefixes = ("content-", "creative-", "copywriter", "brand-voice")
+        for r in self.roles:
+            if r.id.startswith(prefixes) and r.id != "content-eval-verifier":
+                self.assertEqual(r.provider, "Claude Code", r.id)
+
+    def test_main_orchestrator_is_sonnet_xhigh_on_claude_code(self) -> None:
+        r = self.by_id["main-orchestrator"]
+        self.assertEqual((r.provider, r.family, r.effort), ("Claude Code", "Sonnet", "XHIGH"))
+
+    def test_mandatory_auditors_come_from_different_providers(self) -> None:
+        o, s = self.by_id["opus-auditor"], self.by_id["sol-auditor"]
+        self.assertEqual((o.provider, o.family), ("Claude Code", "Opus"))
+        self.assertEqual((s.provider, s.family), ("Codex", "Sol"))
+
+    def test_no_terra_auditor_or_judge(self) -> None:
+        for r in self.roles:
+            if r.id.endswith(("-auditor", "-judge")):
+                self.assertNotEqual(r.family, "Terra", r.id)
+
+    def test_generated_file_matches_spec(self) -> None:
+        on_disk = json.loads((ROOT / "registry" / "roles.json").read_text(encoding="utf-8"))
+        self.assertEqual(on_disk, specgen.build_roles_doc(SPEC))
+
+
+class SpecParserNegativeTests(unittest.TestCase):
+    def test_missing_markers_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            specgen.parse_registry("no registry here")
+
+    def test_duplicate_role_rejected(self) -> None:
+        dup = SPEC.replace("| `swarm-lead` |", "| `main-orchestrator` |", 1)
+        with self.assertRaises(ValueError):
+            specgen.parse_registry(dup)
+
+    def test_malformed_row_rejected(self) -> None:
+        bad = SPEC.replace("| `swarm-lead` | Claude Code | Sonnet | XHIGH |", "| `swarm-lead` | Claude Code |", 1)
+        with self.assertRaises(ValueError):
+            specgen.parse_registry(bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

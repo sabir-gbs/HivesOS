@@ -1,0 +1,75 @@
+# HivesOS implementation plan
+
+Date: 2026-12-02. Source of truth: [HIVESOS.md](../../HIVESOS.md) v1.0.0. This plan changes nothing in the spec. Where the spec is silent or inconsistent, the plan records a finding and the resolution, and the spec owner decides.
+
+## 1. Status vocabulary
+
+Every result is reported at exactly one level. Nothing is promoted without evidence.
+
+| Level | Meaning |
+|---|---|
+| NOT_RUN | Written, not executed |
+| FAKE_PASS | Passed against fake provider adapters (spec section 13 step 1) |
+| LIVE_PASS | Passed against an authenticated installed client (spec section 13 step 2) |
+| BLOCKED | Cannot run until a named external condition is met |
+
+The release gate needs LIVE_PASS (or an explicit BLOCKED with owner acknowledgement) for all 20 runtime evals. FAKE_PASS alone never counts as release evidence.
+
+## 2. Build constraints
+
+- Build in this repository on an isolated branch, alongside the existing Hives workflow. Nothing outside this repository is modified before the owner authorizes cutover.
+- The main session authors all high-risk code (broker launch path, leases, billing firewall, secret handling) directly. Delegated subagents get bounded, low or medium risk work with an executable eval per item.
+- Every high-risk review call by a Claude or Codex auditor needs the owner's one-call confirmation, bound to one provider and the reviewed artifact hashes, used once. Requests are batched at round boundaries.
+- Concurrency stays at or below the stricter of the spec ceiling (12) and the legacy Hives ceiling (10) until cutover.
+- Core runtime uses the Python standard library only (Python 3.15), JSON for machine-readable files, and `unittest`. No third-party packages. This departs from the suggested `.yaml` layout in spec section 11 because the standard library has no YAML parser, and the layout is marked as a suggestion.
+- Private inventory of the owner's existing configuration stays outside this repository.
+
+## 3. Spec findings recorded before implementation
+
+| ID | Finding | Resolution and eval |
+|---|---|---|
+| F-01 | Section 6 worked examples annotate the overrides with comparison values that do not match the stated multipliers. Sol XHIGH hard 120 x 1.5 is 180, so "not 270" is wrong. Astra XHIGH hard 180 x 1.5 is 270, and 360 is the 2.0 value. The overrides themselves (180 and 240) are unaffected. | Propose replacing the two parentheticals. Eval: `tests/test_budget.py` asserts the computed values and the override values. |
+| F-02 | Section 6 names the multiplier class "complex engineering/evaluator" but maps no role to it. | Explicit role-to-class map generated into `policies/timeouts.json`; needs owner or judge approval. Eval: every one of the 66 roles has exactly one class. |
+| F-03 | 59 of 66 roles appear only as a registry row. No per-role tool allowlist, sandbox mode, allowed paths or output contract is defined. | Stage 3 defines a role profile schema and generates each profile. Needs owner review of defaults. |
+| F-04 | Spec ceiling is 12 concurrent subagents, the legacy Hives ceiling is 10. | The stricter value applies until cutover. |
+| F-05 | The documentation links in section 12 and the `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` setting are not verified in this environment. | Stage 4 verifies against installed client help and current documentation before relying on them. |
+| F-06 | Appendix A is a self-audit by the authoring assistant. Only its final hash is reproducible from this file; the final hash was recomputed and matches the text before Appendix A. | Appendix A is not release evidence. |
+
+## 4. Stages (spec section 11 sequence)
+
+| Stage | Deliverable | Runtime evals it feeds |
+|---|---|---|
+| S1 | Read-only inventory and dry-run discovery tool | RT-01, RT-02 |
+| S2 | JSON schemas, validator, SQLite WAL state store, append-only event log, leases with fencing tokens and idempotency keys | RT-04, RT-05, RT-08, RT-10, RT-11, RT-18 |
+| S3 | Registry and timeout policy generated from the spec, model catalog normalizer, qualification cache, session lock, atomic agent generation | RT-01, RT-02, RT-03, RT-15 |
+| S4 | Broker and scheduler, Claude and Codex adapters (fake and real argv builders), computer-use adapter interface | RT-04, RT-05, RT-06, RT-07, RT-17 |
+| S5 | Timeout budgets, health states, crash reconciliation, isolation | RT-07, RT-08, RT-18, RT-19 |
+| S6 | Audit, eval and judge loop, evidence manifest, release receipt | RT-09, RT-10, RT-11, RT-12, RT-13, RT-20 |
+| S7 | Content and computer-use profiles | RT-14, RT-15, RT-16 |
+| S8 | Fixture runner for RT-01 to RT-20 with fake adapters, plus adversarial tests | All, at FAKE_PASS |
+| S9 | Authenticated canaries and cutover | All, at LIVE_PASS; cutover only on owner authorization |
+
+## 5. Runtime eval readiness
+
+| Evals | Fake adapters | Needs live client | Notes |
+|---|---|---|---|
+| RT-01 to RT-13, RT-15, RT-17 to RT-19 | Yes | Yes, for the model and effort identity checks | Live runs consume subscription quota and need the owner's go |
+| RT-14 | Fixture logic only | Yes | Fact-check by Opus and Sol on a seeded content fixture |
+| RT-16 | First case only (adapter absent, so blocked) | Second case needs a verified extension-free computer-use adapter | BLOCKED until the owner names the surface |
+| RT-20 | Deterministic loop with fake agents | Yes | Full live loop is the last eval to run |
+
+## 6. Audit gates
+
+For each release candidate: three sequential rounds, ten criteria worth ten points each, `opus-auditor` and `sol-auditor` auditing the same frozen snapshot independently, `astra-judge` or `fable-judge` adjudicating, every approved finding carrying remediation text and an executable eval, workers implementing, independent verifiers re-running. Round 3 requires an evidence-backed 100 of 100 with all mandatory evals passing. Failing that, the result is reported as incomplete with the blockers listed.
+
+## 7. Owner decisions that gate later stages
+
+1. Live canaries: which providers, how many calls, and permission to spend subscription quota (S9).
+2. One-call review confirmations at each audit round (section 2).
+3. Computer-use surface for Terra, extension-free (RT-16, S7).
+4. Cutover authorization, and the rollback window (S9).
+5. License and branch protection for this repository.
+
+## 8. Rollback
+
+Nothing outside this repository changes before cutover, so rollback before cutover is deleting the implementation branch. At cutover the existing configuration is backed up first, a migration map from legacy names to stable roles is recorded, and rollback restores the backup and reconciles any live process.
