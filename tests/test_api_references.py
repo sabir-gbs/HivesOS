@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Every flag and variable the builders use is backed by an ApiReference record (HIVESOS.md section 7.4)."""
+import ast
 import json
 import os
 import re
@@ -11,9 +12,14 @@ from hivesos import argv, schema
 
 ROOT = Path(__file__).resolve().parent.parent
 DIR = ROOT / "docs" / "api-references"
-OFFICIAL_HOSTS = {"code.claude.com", "learn.chatgpt.com", "developers.openai.com"}
+OFFICIAL_HOSTS = {"code.claude.com", "learn.chatgpt.com", "developers.openai.com", "docs.python.org", "learn.microsoft.com",
+                  "pubs.opengroup.org"}
 EXPECTED = {"claude-code-headless-call", "claude-code-environment-variables", "claude-code-subagent-frontmatter",
-            "codex-exec-call", "codex-api-key-variables", "codex-app-server-model-list"}
+            "codex-exec-call", "codex-api-key-variables", "codex-app-server-model-list",
+            "python-subprocess-popen", "python-os-killpg", "python-os-kill", "python-os-open-fchmod", "posix-kill-null-signal",
+            "posix-killpg-equivalence", "posix-setsid", "posix-signal-kill-and-term", "windows-createjobobjectw", "windows-openprocess",
+            "windows-assignprocesstojobobject", "windows-terminatejobobject", "windows-queryinformationjobobject",
+            "windows-getexitcodeprocess", "windows-closehandle"}
 UUID = "123e4567-e89b-42d3-a456-426614174000"
 REFS = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(DIR.glob("*.json"))}
 
@@ -88,6 +94,59 @@ class BuilderTraceTests(unittest.TestCase):
         text = REFS["codex-app-server-model-list"]["parameters"]
         for word in ("model/list", "cursor", "nextCursor", "includeHidden", "limit", "modelProvider", "initialize", "initialized", "platformOs"):
             self.assertIn(word, text, word)
+
+
+PROCTREE = (ROOT / "hivesos" / "proctree.py").read_text(encoding="utf-8")
+# Written out here from the Microsoft Learn pages (docs/api-references/), not taken from the module under test.
+DOC_ACCOUNTING_ORDER = ["TotalUserTime", "TotalKernelTime", "ThisPeriodTotalUserTime", "ThisPeriodTotalKernelTime", "TotalPageFaultCount",
+                        "TotalProcesses", "ActiveProcesses", "TotalTerminatedProcesses"]
+
+
+class ProcessControlTraceTests(unittest.TestCase):
+    def test_every_windows_call_the_adapter_makes_has_its_own_record(self) -> None:
+        used = set(re.findall(r"_k32\.(\w+)\.argtypes|_k32\.(\w+)\(", PROCTREE))
+        used = {a or b for a, b in used}
+        self.assertEqual(used, {"CreateJobObjectW", "OpenProcess", "AssignProcessToJobObject", "TerminateJobObject",
+                                "QueryInformationJobObject", "GetExitCodeProcess", "CloseHandle"})
+        recorded = " ".join(REFS[n]["endpoint_or_method_or_flag"] for n in REFS if n.startswith("windows-"))
+        for name in used:
+            self.assertIn(f"{name}(", recorded, name)
+
+    def test_every_windows_constant_matches_the_documented_value(self) -> None:
+        consts = dict(re.findall(r"^    (PROCESS_\w+|STILL_ACTIVE) = (\S+)$", PROCTREE, re.M))
+        self.assertEqual(set(consts), {"PROCESS_TERMINATE", "PROCESS_SET_QUOTA", "PROCESS_QUERY_LIMITED_INFORMATION", "STILL_ACTIVE"})
+        text = " ".join(blob(REFS[n]) for n in REFS if n.startswith("windows-"))
+        for name, value in consts.items():
+            self.assertIn(f"{name} ({value})", text, name)
+        self.assertIn("JOB_OBJECT_BASIC_ACCOUNTING = 1\n", PROCTREE)
+        self.assertIn("JobObjectBasicAccountingInformation (1)", REFS["windows-queryinformationjobobject"]["enums_and_constraints_read"])
+
+    def test_the_accounting_structure_has_the_documented_members_in_the_documented_order(self) -> None:
+        block = PROCTREE[PROCTREE.index("class _Accounting"):PROCTREE.index("_k32 = ")]
+        self.assertEqual(re.findall(r'\("(\w+)", ', block), DOC_ACCOUNTING_ORDER)
+        text = REFS["windows-queryinformationjobobject"]["limitations"]
+        self.assertEqual(sorted(n for n in DOC_ACCOUNTING_ORDER if n in text), sorted(DOC_ACCOUNTING_ORDER))
+        self.assertEqual(block.count("c_longlong"), 4)
+
+    def test_every_posix_and_python_call_the_adapter_makes_is_recorded(self) -> None:
+        recorded = " ".join(blob(REFS[n]) for n in REFS if n.startswith(("python-", "posix-")))
+        for call in ("os.killpg(", "os.kill(", "os.open(", "os.fchmod(", "subprocess.Popen(", "start_new_session", "SIGTERM", "SIGKILL", "setsid"):
+            self.assertIn(call, PROCTREE, call)
+            self.assertIn(call, recorded, call)
+
+    def test_the_windows_hazard_that_forces_a_platform_adapter_is_recorded(self) -> None:
+        text = REFS["python-os-kill"]["enums_and_constraints_read"]
+        self.assertIn("unconditionally killed", text)
+        fn = next(n for n in ast.walk(ast.parse(PROCTREE)) if isinstance(n, ast.FunctionDef) and n.name == "pid_alive")
+        branch = next(s for s in fn.body if isinstance(s, ast.If) and getattr(s.test, "id", "") == "WINDOWS")
+
+        def always_returns(stmts: list) -> bool:
+            last = stmts[-1]
+            return isinstance(last, ast.Return) or (isinstance(last, ast.Try) and always_returns(last.body))
+        self.assertTrue(always_returns(branch.body), "the Windows branch of pid_alive must return before any POSIX call")
+        kills = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and ast.unparse(n.func) == "os.kill"]
+        self.assertEqual(len(kills), 1)
+        self.assertGreater(kills[0].lineno, branch.end_lineno, "os.kill is reachable only after the Windows branch")
 
 
 if __name__ == "__main__":

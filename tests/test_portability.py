@@ -57,7 +57,8 @@ class SourceRulesTests(unittest.TestCase):
             for c in calls(ast.parse(path.read_text(encoding="utf-8"))):
                 f = c.func
                 name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
-                if name in {"read_text", "write_text"} or (name == "open" and not self._is_binary(c)):
+                low_level = isinstance(f, ast.Attribute) and getattr(f.value, "id", "") == "os"  # os.open takes flags and returns a descriptor, no text
+                if name in {"read_text", "write_text"} or (name == "open" and not low_level and not self._is_binary(c)):
                     self.assertIsNotNone(kwarg(c, "encoding"), f"{path.relative_to(ROOT)}:{c.lineno} {name}")
 
     @staticmethod
