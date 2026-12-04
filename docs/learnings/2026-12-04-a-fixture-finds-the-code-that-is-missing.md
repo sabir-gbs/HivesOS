@@ -1,6 +1,6 @@
 # A fixture finds the code that is missing
 
-Date: 2026-12-05. Stage S8, last tranche of conformance fixtures (RT-14, RT-16, RT-17, RT-26, RT-27).
+Date: 2026-12-04. Stage S8, last tranche of conformance fixtures (RT-14, RT-16, RT-17, RT-26, RT-27).
 
 ## Trap
 
