@@ -262,6 +262,13 @@ class SettleTests(Base):
         self.assertEqual((self.claude.cancelled, self.claude.polls), ([], 60))
         self.assertEqual(self.store.get_lease(out.lease.lease_id).state, "running")
 
+    def test_a_status_the_broker_does_not_know_is_treated_as_running_not_as_an_end(self) -> None:
+        out = self.go("a")
+        self.claude.procs["fake:1"].state = "paused"  # an adapter bug or a newer adapter: unknown is not terminal
+        for _ in range(3):
+            self.assertEqual(self.broker.pump(), [])
+        self.assertEqual((self.claude.cancelled, self.store.get_lease(out.lease.lease_id).state), ([], "running"))
+
     def test_an_exit_code_decides_completed_or_failed_and_the_whole_tree_is_ended_first(self) -> None:
         a, b = self.go("a"), self.go("b")
         self.claude.finish("fake:1", 0, children_linger=True)

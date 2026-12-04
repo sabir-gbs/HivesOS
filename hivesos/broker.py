@@ -213,7 +213,7 @@ class Broker:
                     self._store.note(lease.root_id, lease.lease_id, "broker-poll-error", error=redact.redact(str(exc), self._env))
                 continue
             run.poll_failed = False
-            if status.state != "running":
+            if status.state in ("exited", "failed"):  # any other status, including one this broker does not know, is not an end
                 _, released = self._end(lease, run, "completed" if status.state == "exited" and status.exit_code == 0 else "failed")
                 if released:
                     done.append(released)
