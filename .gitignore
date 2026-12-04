@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+.hivesos-private/
+sessions/
+generated/
+.DS_Store

@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use HivesOS, please cite it as below."
+title: "HivesOS"
+type: software
+version: "1.0.0-dev"
+abstract: "A multi-agent, multi-lab orchestration framework for Claude Code and Codex."
+authors:
+  - family-names: "Semerkant"
+    given-names: "Sabir"
+  - name: "Codex GPT 6.2 Astra"
+license:
+  - AGPL-3.0-or-later
+  - CC-BY-SA-4.0
+repository-code: "https://github.com/sabir-gbs/HivesOS"
+keywords:
+  - ai-agents
+  - multi-agent
+  - orchestration
+  - claude-code
+  - codex

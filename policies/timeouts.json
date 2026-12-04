@@ -1,0 +1,182 @@
+{
+  "spec_version": "1.0.0",
+  "source_sha256": "5162662e66adf76206e5f83536e4b61440056e00616b7a7a53381a484d0f1848",
+  "profiles": {
+    "Sonnet HIGH": {
+      "soft": 10,
+      "idle": 10,
+      "hard": 30
+    },
+    "Sonnet XHIGH": {
+      "soft": 20,
+      "idle": 15,
+      "hard": 60
+    },
+    "Opus MEDIUM": {
+      "soft": 20,
+      "idle": 15,
+      "hard": 60
+    },
+    "Opus HIGH": {
+      "soft": 30,
+      "idle": 20,
+      "hard": 90
+    },
+    "Fable HIGH": {
+      "soft": 30,
+      "idle": 25,
+      "hard": 90
+    },
+    "Fable XHIGH": {
+      "soft": 45,
+      "idle": 35,
+      "hard": 150
+    },
+    "Sol MEDIUM": {
+      "soft": 20,
+      "idle": 15,
+      "hard": 60
+    },
+    "Sol HIGH": {
+      "soft": 30,
+      "idle": 20,
+      "hard": 90
+    },
+    "Sol XHIGH": {
+      "soft": 45,
+      "idle": 30,
+      "hard": 120
+    },
+    "Sol MAX": {
+      "soft": 60,
+      "idle": 40,
+      "hard": 180
+    },
+    "Astra HIGH": {
+      "soft": 45,
+      "idle": 30,
+      "hard": 120
+    },
+    "Astra XHIGH": {
+      "soft": 60,
+      "idle": 45,
+      "hard": 180
+    },
+    "Astra MAX": {
+      "soft": 90,
+      "idle": 60,
+      "hard": 240
+    },
+    "Terra MAX": {
+      "soft": 60,
+      "idle": 45,
+      "hard": 180
+    }
+  },
+  "multipliers": {
+    "routine": "1.0",
+    "complex_evaluator": "1.25",
+    "auditor_judge": "1.5",
+    "escalation": "2.0"
+  },
+  "overrides": {
+    "opus-auditor": {
+      "soft": 30,
+      "hard": 90
+    },
+    "sol-auditor": {
+      "soft": 45,
+      "hard": 180
+    },
+    "astra-judge": {
+      "soft": 60,
+      "hard": 240
+    },
+    "technical-escalation-judge": {
+      "soft": 90,
+      "hard": 360
+    },
+    "fable-judge": {
+      "soft": 30,
+      "hard": 120
+    },
+    "strategic-escalation-judge": {
+      "soft": 45,
+      "hard": 180
+    },
+    "computer-use-worker": {
+      "soft": 60,
+      "hard": 180
+    }
+  },
+  "role_class": {
+    "main-orchestrator": "routine",
+    "swarm-lead": "routine",
+    "resource-manager": "routine",
+    "system-architect": "routine",
+    "database-architect": "routine",
+    "planner": "routine",
+    "requirements-analyst": "routine",
+    "spec-writer": "routine",
+    "researcher": "routine",
+    "codebase-explorer": "routine",
+    "feasibility-analyst": "routine",
+    "general-worker": "routine",
+    "complex-worker": "complex_evaluator",
+    "frontend-worker": "routine",
+    "complex-frontend-worker": "complex_evaluator",
+    "backend-worker": "routine",
+    "api-worker": "routine",
+    "database-worker": "routine",
+    "complex-engineering-worker": "complex_evaluator",
+    "refactoring-worker": "routine",
+    "debugging-worker": "complex_evaluator",
+    "root-cause-analyst": "routine",
+    "devops-worker": "routine",
+    "performance-worker": "routine",
+    "security-worker": "routine",
+    "migration-worker": "routine",
+    "dependency-worker": "routine",
+    "documentation-worker": "routine",
+    "remediation-worker": "routine",
+    "ui-ux-designer": "routine",
+    "design-to-code-worker": "routine",
+    "accessibility-worker": "routine",
+    "content-strategist": "routine",
+    "content-researcher": "routine",
+    "content-writer": "routine",
+    "creative-writer": "routine",
+    "copywriter": "routine",
+    "content-editor": "routine",
+    "brand-voice-editor": "routine",
+    "content-remediation-worker": "routine",
+    "content-repurposing-worker": "routine",
+    "unit-test-worker": "routine",
+    "integration-test-worker": "routine",
+    "e2e-test-worker": "routine",
+    "regression-test-worker": "routine",
+    "eval-designer": "routine",
+    "eval-executor": "complex_evaluator",
+    "eval-verifier": "complex_evaluator",
+    "content-eval-verifier": "complex_evaluator",
+    "evidence-collector": "routine",
+    "numerical-analyst": "routine",
+    "numerical-verifier": "complex_evaluator",
+    "opus-auditor": "auditor_judge",
+    "sol-auditor": "auditor_judge",
+    "security-auditor": "auditor_judge",
+    "architecture-auditor": "auditor_judge",
+    "performance-auditor": "auditor_judge",
+    "completeness-auditor": "auditor_judge",
+    "integration-auditor": "auditor_judge",
+    "consistency-auditor": "auditor_judge",
+    "test-coverage-auditor": "auditor_judge",
+    "eval-auditor": "auditor_judge",
+    "astra-judge": "auditor_judge",
+    "fable-judge": "auditor_judge",
+    "technical-escalation-judge": "escalation",
+    "strategic-escalation-judge": "escalation",
+    "release-judge": "auditor_judge",
+    "computer-use-worker": "routine"
+  }
+}

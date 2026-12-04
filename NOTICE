@@ -1,0 +1,38 @@
+HivesOS
+Copyright (c) 2026 Sabir Semerkant (Growth by Sabir)
+https://github.com/sabir-gbs/HivesOS
+
+LICENSES
+
+Code (the hivesos/, tests/ and examples/ directories and all other source code) is licensed
+under the GNU Affero General Public License, version 3 or any later version
+(AGPL-3.0-or-later). See LICENSE.
+
+The specification (HIVESOS.md) and the documentation (docs/, README.md and other prose) are
+licensed under Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+See LICENSE-DOCS.
+
+Contributions are accepted under the same licenses.
+
+SHARING BACK AND CREDIT
+
+If you modify HivesOS or build a derivative of it, and you convey it or let others use it over
+a network, you must make the corresponding source or text available under the same license
+and keep this NOTICE and all copyright notices.
+
+Additional terms under section 7 of the AGPL-3.0:
+
+(b) Preserve this NOTICE and the author attributions in the Appropriate Legal Notices, the
+    documentation and the README of any version you convey or make available over a network.
+    State prominently that the work is based on HivesOS by Sabir Semerkant (Growth by Sabir),
+    with a link to https://github.com/sabir-gbs/HivesOS.
+
+(c) Do not misrepresent the origin of this material. Modified versions must be marked as
+    modified and must not be presented as the original HivesOS.
+
+(e) No rights are granted under trademark law to use the name HivesOS, or any logo, for a
+    modified version. Plain factual references such as "based on HivesOS" are welcome. No
+    trademark registration is claimed.
+
+The same credit is required by CC BY-SA 4.0 for the specification and the documentation: give
+credit, link to the license, indicate changes, and share adaptations under the same license.

@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HivesOS API reference record",
+  "x-spec-record": "API reference",
+  "x-spec-fields": [
+    "reference ID",
+    "call ID",
+    "provider",
+    "endpoint or method or flag",
+    "official URL",
+    "retrieval timestamp",
+    "content SHA-256",
+    "documentation or API version",
+    "parameters",
+    "required fields",
+    "enums and constraints read",
+    "the call as planned and as made",
+    "verdict (`matches`, `differs`, `unavailable`)",
+    "limitations"
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "root_id",
+    "round",
+    "snapshot_sha256",
+    "created_at",
+    "producer_invocation",
+    "actual_model",
+    "actual_effort",
+    "references",
+    "reference_id",
+    "call_id",
+    "provider",
+    "endpoint_or_method_or_flag",
+    "official_url",
+    "retrieval_timestamp",
+    "content_sha_256",
+    "documentation_or_api_version",
+    "parameters",
+    "required_fields",
+    "enums_and_constraints_read",
+    "call_as_planned_and_as_made",
+    "verdict",
+    "limitations"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "record_type": {
+      "const": "api-reference"
+    },
+    "root_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "round": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 3
+    },
+    "snapshot_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "producer_invocation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "actual_model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "actual_effort": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "reference_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "call_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "provider": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "endpoint_or_method_or_flag": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "official_url": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "retrieval_timestamp": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "content_sha_256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "documentation_or_api_version": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "parameters": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "required_fields": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "enums_and_constraints_read": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "call_as_planned_and_as_made": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "verdict": {
+      "enum": [
+        "matches",
+        "differs",
+        "unavailable"
+      ]
+    },
+    "limitations": {
+      "$ref": "common.schema.json#/$defs/text"
+    }
+  }
+}

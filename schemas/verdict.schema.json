@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HivesOS Judge verdict record",
+  "x-spec-record": "Judge verdict",
+  "x-spec-fields": [
+    "judge invocation",
+    "phase",
+    "finding/eval/evidence refs",
+    "snapshot",
+    "decision",
+    "rationale",
+    "conflicting evidence",
+    "score per criterion",
+    "required next action"
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "root_id",
+    "round",
+    "snapshot_sha256",
+    "created_at",
+    "producer_invocation",
+    "actual_model",
+    "actual_effort",
+    "references",
+    "judge_invocation",
+    "phase",
+    "finding_eval_evidence_refs",
+    "snapshot",
+    "decision",
+    "rationale",
+    "conflicting_evidence",
+    "score_per_criterion",
+    "required_next_action"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "record_type": {
+      "const": "verdict"
+    },
+    "root_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "round": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 3
+    },
+    "snapshot_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "producer_invocation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "actual_model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "actual_effort": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "judge_invocation": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "phase": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "finding_eval_evidence_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/id"
+      }
+    },
+    "snapshot": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "decision": {
+      "enum": [
+        "approved",
+        "rejected",
+        "duplicate",
+        "needs-evidence",
+        "needs-eval-revision",
+        "needs-remediation",
+        "escalate",
+        "blocked"
+      ]
+    },
+    "rationale": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "conflicting_evidence": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "score_per_criterion": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10
+      }
+    },
+    "required_next_action": {
+      "$ref": "common.schema.json#/$defs/text"
+    }
+  }
+}
