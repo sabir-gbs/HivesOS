@@ -38,7 +38,7 @@ Installed clients at the time: Claude Code 2.1.336, Codex CLI 0.174.0.
 - Resume: `codex exec [flags] resume <SESSION_ID>`. `--sandbox` and `-C` go before `resume`. Sessions live under `$CODEX_HOME/sessions/`. `hivesos/argv.py` defaults `ephemeral=True`, which writes no session file, so those runs cannot be resumed.
 - Failure kinds: in exec output a rate limit, a usage limit and an auth failure all look alike (message text and exit 1), per the source at tag `rust-v0.174.0`. The docs do not define them for exec.
 - Approval policy has no flag in 0.174.0 help: set `-c approval_policy="never"`. `argv.py` does not set it today.
-- Stop: SIGINT is the only handled signal. Shell-tool children run in their own session (`setsid`), so cancel must end the whole process tree, not the process group. HivesOS `proctree` already does that.
+- Stop: SIGINT is the only handled signal. Shell-tool children run in their own session (`setsid`), so they leave the process group. HivesOS `proctree` ends the process group on POSIX (a job object on Windows), so on macOS and Linux it does not reach those children. On Linux Codex asks the kernel to signal them when it dies (`prctl`); macOS has no equivalent. This is an open gap for the Codex adapter.
 - The page behind `codex-exec-call.json` now hashes `fdeaf2ce3f68`, not the recorded value, so that record is stale.
 
 ## One-line skill install (plan item H3, S10)
