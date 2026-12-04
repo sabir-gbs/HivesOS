@@ -5,6 +5,7 @@ Windows differs from the others in three ways that break silently: text-mode wri
 the default text encoding is the locale code page (before Python 3.15), and POSIX-only modules do not import.
 """
 import ast
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,9 @@ from unittest import mock
 from hivesos import specgen
 
 ROOT = Path(__file__).resolve().parent.parent
+# A documented system configuration directory is data the product must read on that platform, not an accidental path. Each one names the
+# ApiReference record that documents it.
+DOCUMENTED_SYSTEM_DIRS = {"/etc/codex": "codex-managed-configuration", "/etc/claude-code": "claude-code-managed-settings"}
 SOURCES = [p for d in ("hivesos", "examples") for p in sorted((ROOT / d).rglob("*.py"))]
 POSIX_OR_WINDOWS_ONLY = {"fcntl", "pwd", "grp", "termios", "resource", "syslog", "msvcrt", "winreg", "_winapi"}
 GENERATED = ("registry/roles.json", "policies/timeouts.json", "docs/roles.md", "schemas/common.schema.json", "schemas/finding.schema.json")
@@ -86,7 +90,14 @@ class SourceRulesTests(unittest.TestCase):
         for path in SOURCES:
             for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(n, ast.Constant) and isinstance(n.value, str):
+                    if n.value in DOCUMENTED_SYSTEM_DIRS:
+                        continue
                     self.assertFalse(n.value.startswith(("/tmp", "/Users", "/home", "/etc", "/var")), f"{path.relative_to(ROOT)}:{n.lineno}")
+
+    def test_each_allowed_system_directory_is_in_its_api_reference(self) -> None:
+        for directory, record in DOCUMENTED_SYSTEM_DIRS.items():
+            data = json.loads((ROOT / "docs" / "api-references" / f"{record}.json").read_text(encoding="utf-8"))
+            self.assertIn(directory, data["enums_and_constraints_read"], record)
 
 
 if __name__ == "__main__":

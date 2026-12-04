@@ -5,34 +5,38 @@ Two readings go into one `AuthReading` per provider:
 - The mode, from the client's own status command: `claude auth status` (JSON, field authMethod, a documented list of values) and
   `codex login status` (one line of text). The command runs under the child environment, so it reports what a child would use.
 - The configuration that can change the mode without showing in it: an `apiKeyHelper` or a credential or routing variable in a Claude
-  Code settings file, a saved Anthropic profile, and a custom provider, endpoint or API-key login in the Codex config.toml.
+  Code settings file (user, project, local, managed, managed drop-in and the server-managed cache), a saved Anthropic profile (under
+  `ANTHROPIC_CONFIG_DIR` when set), and a custom provider, endpoint or API-key login in a Codex layer (user, Unix system, legacy managed
+  defaults) or in its requirements file.
 
 Only fixed words ever leave this module: a documented mode, a variable name from `hivesos.argv`, or a key name from a list below.
 Nothing the client printed, no file content and no account detail (email, organization, key text) is kept, returned or logged.
 `auth.json`, the credential files and every profile file are never opened.
 
 Sources (read live on 2026-12-04, recorded in docs/api-references/): claude-code-auth-status, claude-code-authentication,
-claude-code-api-key-helper, claude-code-settings-files, claude-code-credential-variables, codex-login-status, codex-auth-credentials
-and codex-config-routing-keys.
+claude-code-api-key-helper, claude-code-settings-files, claude-code-credential-variables, claude-code-managed-settings,
+anthropic-config-directory, codex-login-status, codex-auth-credentials, codex-config-routing-keys and codex-managed-configuration.
 
 Known limits, each with its upgrade path:
 - shortcut: the wording `Logged in using ChatGPT` is an observation of Codex 0.174.0, because the docs give no output format. Any other wording
   reads as blocked. Upgrade: record each new wording with its client version once a documented form exists.
 - shortcut: Claude's authMethod list is the documented one. A value outside it reads as unreadable and blocks.
-- shortcut: managed settings, `--settings`, server-managed settings and command-line `-c` overrides are not read, and neither is a settings
-  `env` entry that overrides the model or effort. Upgrade: add each source with its documented location and platform path.
-- shortcut: Codex profile files are not read, so a selected profile or any `profiles` table blocks. Upgrade: parse the profile file.
-- shortcut: the Anthropic profile directory is the documented default only. Upgrade: read the variable that moves it once the WIF reference is read.
+- shortcut: managed policy delivered through macOS managed preferences or the Windows registry is not read, nor is the Codex cloud config
+  bundle. Upgrade: read them through the platform adapter. `--settings`, `-c` and `--profile` are command-line options HivesOS builds itself.
+- shortcut: a settings `env` entry that overrides the model or effort is not read. Upgrade: check it against `hivesos.argv.CLAUDE_IDENTITY`.
+- shortcut: Codex 0.134.0 and later read neither `profile` nor `profiles` in config.toml, and select a profile file only with `--profile`. Both keys
+  still block here, which errs on the safe side. Upgrade: drop them once the oldest supported client is 0.134.0.
 - shortcut: a profile directory that cannot be listed reads as a saved profile, which is the safe direction.
 """
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import time
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Callable, Mapping, Sequence
 
 from hivesos import argv as cli
@@ -51,7 +55,9 @@ OPENAI_PROVIDER = "openai"  # the documented default model_provider
 # Every reason this module can produce, by provider. `is_reason` accepts nothing else, so no other text can be stored as a reason.
 MODE_WORDS = {CLAUDE: (CLAUDE_METHODS - {CLAUDE_SUBSCRIPTION}) | {"unreadable"}, CODEX: frozenset({"unreadable", "unrecognised"})}
 CONFIG_WORDS = {CLAUDE: frozenset({"apiKeyHelper", "unreadable-settings", "anthropic-profile"}),
-                CODEX: frozenset({"model_provider", "openai_base_url", "chatgpt_base_url", "forced_login_method", "profile", "unreadable-config"})}
+                CODEX: frozenset({"model_provider", "openai_base_url", "chatgpt_base_url", "forced_login_method", "profile", "allowed_login_methods",
+                                        "unreadable-config"})}
+CODEX_SYSTEM_DIR = Path("/etc/codex")  # Unix system config, legacy managed defaults and requirements
 
 Runner = Callable[[Sequence[str], Mapping[str, str], float], "tuple[int | None, str, str]"]
 
@@ -156,9 +162,24 @@ def env_value(env: Mapping[str, str], name: str) -> str | None:
     return next((v for k, v in env.items() if k.upper() == name and isinstance(v, str) and v), None)
 
 
-def _claude_settings(env: Mapping[str, str], home: str | Path, project_dir: str | Path | None) -> list[Path]:
+def claude_managed_dir(*, windows: bool = WINDOWS) -> Path:
+    """The documented system directory of managed-settings.json and managed-settings.d/."""
+    if windows:
+        return Path(PureWindowsPath("C:/Program Files/ClaudeCode"))
+    return Path("/Library/Application Support/ClaudeCode") if sys.platform == "darwin" else Path("/etc/claude-code")
+
+
+def _claude_settings(env: Mapping[str, str], home: str | Path, project_dir: str | Path | None, managed: Path) -> list[Path] | None:
+    """Every settings file that can change the login, or None when the managed drop-in directory cannot be listed."""
     user = env_value(env, "CLAUDE_CONFIG_DIR")
-    paths = [(Path(user) if user else Path(home, ".claude")) / "settings.json"]
+    config = Path(user) if user else Path(home, ".claude")
+    paths = [config / "settings.json", config / "remote-settings.json", managed / "managed-settings.json"]
+    try:
+        paths += sorted(p for p in (managed / "managed-settings.d").iterdir() if p.suffix == ".json")
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
     if project_dir is not None:
         paths += [Path(project_dir, ".claude", "settings.json"), Path(project_dir, ".claude", "settings.local.json")]
     return paths
@@ -173,10 +194,14 @@ def _has_profile(directory: Path) -> bool:
         return True  # unknown means blocked
 
 
-def claude_config_blockers(env: Mapping[str, str], *, home: str | Path, project_dir: str | Path | None = None, windows: bool = WINDOWS) -> tuple[str, ...]:
+def claude_config_blockers(env: Mapping[str, str], *, home: str | Path, project_dir: str | Path | None = None, windows: bool = WINDOWS,
+                           managed_dir: str | Path | None = None) -> tuple[str, ...]:
     """What the Claude Code configuration would do to the login: names only, sorted, each once."""
     found: set[str] = set()
-    for path in _claude_settings(env, home, project_dir):
+    paths = _claude_settings(env, home, project_dir, Path(managed_dir) if managed_dir is not None else claude_managed_dir(windows=windows))
+    if paths is None:
+        found.add("unreadable-settings")
+    for path in paths or ():
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
@@ -193,8 +218,10 @@ def claude_config_blockers(env: Mapping[str, str], *, home: str | Path, project_
         for name, value in (block or {}).items():
             if name.upper() in cli.CLAUDE_BILLING and value != "":  # an empty string cancels a variable
                 found.add(f"env:{name.upper()}")
-    if windows:
-        appdata = env_value(env, "APPDATA")
+    moved, appdata = env_value(env, cli.PROFILE_DIR_VARIABLE), env_value(env, "APPDATA")
+    if moved:
+        profiles: Path | None = Path(moved)
+    elif windows:
         profiles = Path(appdata, "Anthropic") if appdata else None
     else:
         profiles = Path(home, ".config", "anthropic")
@@ -203,24 +230,54 @@ def claude_config_blockers(env: Mapping[str, str], *, home: str | Path, project_
     return tuple(f"auth-config:{CLAUDE}:{what}" for what in sorted(found))
 
 
-def codex_config_blockers(env: Mapping[str, str], *, home: str | Path) -> tuple[str, ...]:
-    """What the user-level Codex config.toml would do to the login: key names only, sorted, each once."""
-    base = env_value(env, "CODEX_HOME")
-    path = Path(base) / "config.toml" if base else Path(home, ".codex", "config.toml")
+def _toml(path: Path) -> dict | None:  # type: ignore[type-arg]
+    """The parsed file, {} when it does not exist, None when it cannot be read."""
     try:
         with open(path, "rb") as f:
-            data = tomllib.load(f)
+            return tomllib.load(f)
     except FileNotFoundError:
-        return ()
+        return {}
     except (OSError, ValueError):
-        return (f"auth-config:{CODEX}:unreadable-config",)
-    found = {key for key in ("openai_base_url", "chatgpt_base_url") if key in data}
-    if "model_provider" in data and data["model_provider"] != OPENAI_PROVIDER:
-        found.add("model_provider")
-    if "forced_login_method" in data and data["forced_login_method"] != CODEX_SUBSCRIPTION:
-        found.add("forced_login_method")
-    if "profile" in data or "profiles" in data:
-        found.add("profile")
+        return None
+
+
+def codex_config_blockers(env: Mapping[str, str], *, home: str | Path, windows: bool = WINDOWS, system_dir: str | Path | None = None) -> tuple[str, ...]:
+    """What the Codex configuration layers would do to the login: the user config.toml, the Unix system config, the legacy managed defaults and
+    the requirements. Key names only, sorted, each once. A layer that exists but cannot be read blocks.
+    shortcut: on Windows the requirements file is found through PROGRAMDATA, and an environment without it skips that file, as APPDATA does for the
+    Anthropic profiles; upgrade: ask the platform adapter for the ProgramData known folder."""
+    base = env_value(env, "CODEX_HOME")
+    system = Path(system_dir) if system_dir is not None else CODEX_SYSTEM_DIR
+    configs = [Path(base) / "config.toml" if base else Path(home, ".codex", "config.toml")]
+    if windows:
+        configs.append(Path(home, ".codex", "managed_config.toml"))
+        data_dir = env_value(env, "PROGRAMDATA")
+        requirements = Path(data_dir, "OpenAI", "Codex", "requirements.toml") if data_dir else None
+    else:
+        configs += [system / "config.toml", system / "managed_config.toml"]
+        requirements = system / "requirements.toml"
+    found: set[str] = set()
+    for path in configs:
+        data = _toml(path)
+        if data is None:
+            found.add("unreadable-config")
+            continue
+        found |= {key for key in ("openai_base_url", "chatgpt_base_url") if key in data}
+        if "model_provider" in data and data["model_provider"] != OPENAI_PROVIDER:
+            found.add("model_provider")
+        if "forced_login_method" in data and data["forced_login_method"] != CODEX_SUBSCRIPTION:
+            found.add("forced_login_method")
+        if "profile" in data or "profiles" in data:
+            found.add("profile")
+    rules = _toml(requirements) if requirements is not None else {}
+    if rules is None:
+        found.add("unreadable-config")
+    else:
+        if "chatgpt_base_url" in rules:
+            found.add("chatgpt_base_url")
+        allowed = rules.get("allowed_login_methods", [CODEX_SUBSCRIPTION])
+        if not (isinstance(allowed, list) and CODEX_SUBSCRIPTION in allowed):
+            found.add("allowed_login_methods")
     return tuple(f"auth-config:{CODEX}:{what}" for what in sorted(found))
 
 
@@ -228,19 +285,20 @@ def codex_config_blockers(env: Mapping[str, str], *, home: str | Path) -> tuple[
 
 
 def read_claude(claude: str, *, env: Mapping[str, str], home: str | Path, project_dir: str | Path | None = None,
-                run: Runner = run_cli, windows: bool = WINDOWS, timeout: float = TIMEOUT) -> AuthReading:
+                run: Runner = run_cli, windows: bool = WINDOWS, timeout: float = TIMEOUT, managed_dir: str | Path | None = None) -> AuthReading:
     """env is the parent environment. The status command runs under the environment a child would get."""
     code, out, _ = _call(run, cli.claude_auth_status_argv(claude), child_env(env), timeout)
     mode = _claude_mode(code, out)
     found = [] if mode == CLAUDE_SUBSCRIPTION else [f"auth-mode:{CLAUDE}:{mode}"]
-    return AuthReading(CLAUDE, mode, tuple(found) + claude_config_blockers(env, home=home, project_dir=project_dir, windows=windows))
+    return AuthReading(CLAUDE, mode, tuple(found) + claude_config_blockers(env, home=home, project_dir=project_dir, windows=windows, managed_dir=managed_dir))
 
 
-def read_codex(codex: str, *, env: Mapping[str, str], home: str | Path, run: Runner = run_cli, timeout: float = TIMEOUT) -> AuthReading:
+def read_codex(codex: str, *, env: Mapping[str, str], home: str | Path, run: Runner = run_cli, timeout: float = TIMEOUT, windows: bool = WINDOWS,
+               system_dir: str | Path | None = None) -> AuthReading:
     code, out, err = _call(run, cli.codex_login_status_argv(codex), child_env(env), timeout)
     mode = _codex_mode(code, out, err)
     found = [] if mode == CODEX_SUBSCRIPTION else [f"auth-mode:{CODEX}:{mode}"]
-    return AuthReading(CODEX, mode, tuple(found) + codex_config_blockers(env, home=home))
+    return AuthReading(CODEX, mode, tuple(found) + codex_config_blockers(env, home=home, windows=windows, system_dir=system_dir))
 
 
 def session_reader(*, claude: str | None, codex: str | None, env: Mapping[str, str], home: str | Path, project_dir: str | Path | None = None,

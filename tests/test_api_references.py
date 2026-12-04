@@ -13,8 +13,9 @@ from hivesos import apiref, argv, schema
 ROOT = Path(__file__).resolve().parent.parent
 DIR = ROOT / "docs" / "api-references"
 OFFICIAL_HOSTS = {"code.claude.com", "learn.chatgpt.com", "developers.openai.com", "docs.python.org", "learn.microsoft.com",
-                  "pubs.opengroup.org", "git-scm.com"}
-EXPECTED = {"claude-code-headless-call", "claude-code-environment-variables", "claude-code-subagent-frontmatter",
+                  "pubs.opengroup.org", "git-scm.com", "platform.claude.com"}
+EXPECTED = {"claude-code-managed-settings", "claude-code-server-managed-cache", "anthropic-config-directory", "codex-managed-configuration",
+            "codex-system-config", "claude-code-headless-call", "claude-code-environment-variables", "claude-code-subagent-frontmatter",
             "codex-exec-call", "codex-api-key-variables", "codex-app-server-model-list",
             "python-subprocess-popen", "python-os-killpg", "python-os-kill", "python-os-open-fchmod", "posix-kill-null-signal",
             "posix-killpg-equivalence", "posix-setsid", "posix-signal-kill-and-term", "windows-createjobobjectw", "windows-openprocess",
@@ -100,7 +101,8 @@ class BuilderTraceTests(unittest.TestCase):
             self.assertTrue(named(f, text), f"{f} is not in the codex-exec-call record")
 
     def test_every_stripped_or_set_variable_is_recorded(self) -> None:
-        claude = " ".join(REFS[n]["parameters"] for n in ("claude-code-environment-variables", "claude-code-credential-variables", "claude-code-authentication"))
+        claude = " ".join(REFS[n]["parameters"] for n in ("claude-code-environment-variables", "claude-code-credential-variables", "claude-code-authentication",
+                                                    "anthropic-config-directory"))
         for name in sorted(argv.CLAUDE_BILLING | argv.CLAUDE_IDENTITY) + ["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"]:
             self.assertRegex(claude, rf"(?<![A-Z0-9_]){name}(?![A-Z0-9_])", name)
         self.assertIn("v2.1.217 or later", REFS["claude-code-environment-variables"]["enums_and_constraints_read"])

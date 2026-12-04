@@ -273,6 +273,116 @@ class ClaudeConfigTests(Files):
         self.assertEqual([p for p in opened if "configs" in p or "active_config" in p], [])
 
 
+class ClaudeManagedTests(Files):
+    """Managed settings, their drop-in directory and the server-managed cache outrank every other file (docs/api-references/claude-code-managed-settings.json)."""
+
+    def managed(self, name: str, data) -> None:  # type: ignore[no-untyped-def]
+        self.put(self.home.parent / "managed" / name, data if isinstance(data, str) else json.dumps(data))
+
+    def scan(self, env=None, *, project_dir="default", windows=False):  # type: ignore[no-untyped-def]
+        return auth.claude_config_blockers(env or {}, home=self.home, project_dir=self.project if project_dir == "default" else project_dir,
+                                           windows=windows, managed_dir=self.home.parent / "managed")
+
+    def test_a_key_helper_or_a_routing_variable_in_managed_settings_is_named(self) -> None:
+        self.managed("managed-settings.json", {"apiKeyHelper": "x"})
+        self.assertEqual(self.scan(), ("auth-config:claude-code:apiKeyHelper",))
+        self.managed("managed-settings.json", {"env": {"ANTHROPIC_BASE_URL": "https://proxy.test"}})
+        self.assertEqual(self.scan(), ("auth-config:claude-code:env:ANTHROPIC_BASE_URL",))
+
+    def test_every_json_drop_in_is_read_and_nothing_else_there(self) -> None:
+        self.managed("managed-settings.d/10-a.json", {"env": {"ANTHROPIC_API_KEY": "x"}})
+        self.managed("managed-settings.d/20-b.json", {"apiKeyHelper": "x"})
+        self.managed("managed-settings.d/notes.txt", "not json {")
+        self.assertEqual(self.scan(), ("auth-config:claude-code:apiKeyHelper", "auth-config:claude-code:env:ANTHROPIC_API_KEY"))
+
+    def test_an_unreadable_managed_file_or_drop_in_directory_blocks(self) -> None:
+        self.managed("managed-settings.json", "{not json")
+        self.assertEqual(self.scan(), ("auth-config:claude-code:unreadable-settings",))
+        (self.home.parent / "managed" / "managed-settings.json").unlink()
+        self.managed("managed-settings.d", "a file where the directory should be")
+        self.assertEqual(self.scan(), ("auth-config:claude-code:unreadable-settings",))
+
+    def test_the_server_managed_cache_in_the_config_directory_is_read(self) -> None:
+        self.put(self.home / ".claude" / "remote-settings.json", json.dumps({"env": {"ANTHROPIC_AUTH_TOKEN": SECRET}}))
+        self.assertEqual(self.scan(), ("auth-config:claude-code:env:ANTHROPIC_AUTH_TOKEN",))
+        moved = self.home.parent / "cfg"
+        self.put(moved / "remote-settings.json", json.dumps({"apiKeyHelper": "x"}))
+        self.assertEqual(self.scan({"CLAUDE_CONFIG_DIR": str(moved)}), ("auth-config:claude-code:apiKeyHelper",))
+
+    def test_no_managed_files_mean_no_blockers(self) -> None:
+        self.assertEqual(self.scan(), ())
+
+    def test_the_default_managed_directory_is_the_documented_one_per_platform(self) -> None:
+        with mock.patch("hivesos.auth.sys.platform", "darwin"):
+            self.assertEqual(auth.claude_managed_dir(windows=False), Path("/Library/Application Support/ClaudeCode"))
+        with mock.patch("hivesos.auth.sys.platform", "linux"):
+            self.assertEqual(auth.claude_managed_dir(windows=False), Path("/etc/claude-code"))
+        self.assertEqual(str(auth.claude_managed_dir(windows=True)).replace("/", "\\"), "C:\\Program Files\\ClaudeCode")
+
+    def test_the_profile_directory_moves_with_anthropic_config_dir(self) -> None:
+        moved = self.home.parent / "anthropic-moved"
+        self.put(moved / "configs" / "work.json", "{}")
+        self.assertEqual(self.scan({"ANTHROPIC_CONFIG_DIR": str(moved)}), ("auth-config:claude-code:anthropic-profile",))
+        self.assertEqual(self.scan({"ANTHROPIC_CONFIG_DIR": str(self.home.parent / "empty")}), ())
+        self.put(self.home / ".config" / "anthropic" / "active_config", "x")
+        self.assertEqual(self.scan({"ANTHROPIC_CONFIG_DIR": str(self.home.parent / "empty")}), ())  # the default is not used when the variable is set
+        self.assertEqual(self.scan({"ANTHROPIC_CONFIG_DIR": str(moved)}, windows=True), ("auth-config:claude-code:anthropic-profile",))
+
+    def test_the_profile_variables_in_a_settings_env_block_are_named(self) -> None:
+        self.settings("user", {"env": {"ANTHROPIC_CONFIG_DIR": "/x", "ANTHROPIC_IDENTITY_TOKEN": SECRET}})
+        got = self.scan()
+        self.assertEqual(got, ("auth-config:claude-code:env:ANTHROPIC_CONFIG_DIR", "auth-config:claude-code:env:ANTHROPIC_IDENTITY_TOKEN"))
+        self.assertNotIn(SECRET, repr(got))
+
+
+class CodexManagedTests(Files):
+    """The system config, legacy managed defaults and requirements (docs/api-references/codex-managed-configuration.json)."""
+
+    def system(self, name: str, text: str) -> None:
+        self.put(self.home.parent / "etc-codex" / name, text)
+
+    def scan(self, env=None, *, windows=False):  # type: ignore[no-untyped-def]
+        return auth.codex_config_blockers(env or {}, home=self.home, windows=windows, system_dir=self.home.parent / "etc-codex")
+
+    def test_the_system_config_and_managed_defaults_are_checked_like_the_user_config(self) -> None:
+        for name in ("config.toml", "managed_config.toml"):
+            with self.subTest(name):
+                self.system(name, 'openai_base_url = "https://proxy.test"')
+                self.assertEqual(self.scan(), ("auth-config:codex:openai_base_url",))
+                (self.home.parent / "etc-codex" / name).unlink()
+        self.assertEqual(self.scan(), ())
+
+    def test_requirements_that_route_or_shut_out_the_subscription_login_are_named(self) -> None:
+        for text, want in (('chatgpt_base_url = "https://proxy.test"', ("auth-config:codex:chatgpt_base_url",)),
+                           ('allowed_login_methods = ["api"]', ("auth-config:codex:allowed_login_methods",)),
+                           ('allowed_login_methods = "chatgpt"', ("auth-config:codex:allowed_login_methods",)),
+                           ('allowed_login_methods = ["chatgpt"]', ()), ('allowed_login_methods = ["chatgpt", "api"]', ()),
+                           ('allowed_chatgpt_workspaces = ["w"]', ())):
+            with self.subTest(text):
+                self.system("requirements.toml", text)
+                self.assertEqual(self.scan(), want)
+
+    def test_unreadable_managed_layers_block(self) -> None:
+        for name in ("config.toml", "managed_config.toml", "requirements.toml"):
+            with self.subTest(name):
+                self.system(name, "not = [toml")
+                self.assertEqual(self.scan(), ("auth-config:codex:unreadable-config",))
+                (self.home.parent / "etc-codex" / name).unlink()
+
+    def test_on_windows_the_managed_defaults_sit_in_the_home_codex_folder_and_requirements_under_programdata(self) -> None:
+        self.system("config.toml", 'openai_base_url = "u"')  # the system config is Unix only
+        self.assertEqual(self.scan(windows=True), ())  # no PROGRAMDATA: the requirements file cannot be located and is skipped
+        data = self.home.parent / "programdata"
+        self.assertEqual(self.scan({"PROGRAMDATA": str(data)}, windows=True), ())
+        self.put(data / "OpenAI" / "Codex" / "requirements.toml", 'chatgpt_base_url = "u"')
+        self.put(self.home / ".codex" / "managed_config.toml", 'model_provider = "custom"')
+        self.assertEqual(auth.codex_config_blockers({"PROGRAMDATA": str(data)}, home=self.home, windows=True),
+                         ("auth-config:codex:chatgpt_base_url", "auth-config:codex:model_provider"))
+
+    def test_the_default_system_directory_is_etc_codex(self) -> None:
+        self.assertEqual(auth.CODEX_SYSTEM_DIR, Path("/etc/codex"))
+
+
 class CodexConfigTests(Files):
     def config(self, text: str) -> None:
         self.put(self.home / ".codex" / "config.toml", text)

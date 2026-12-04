@@ -49,7 +49,7 @@ Installed clients at the time: Claude Code 2.1.336, Codex CLI 0.174.0.
 
 ## Auth sources the reader does not yet cover (plan item M4)
 
-These are fail-open gaps unless marked otherwise:
+These were fail-open gaps. The file sources below are covered since 2026-12-04 (`hivesos/auth.py`, plan item M4). Policy delivered through macOS managed preferences, the Windows registry or the Codex cloud bundle is still not read:
 
 - Claude Code managed settings: `/Library/Application Support/ClaudeCode/managed-settings.json` (macOS), `/etc/claude-code/managed-settings.json` (Linux), `C:\Program Files\ClaudeCode\managed-settings.json` (Windows), plus `managed-settings.d/*.json`. Managed settings may set `env` and `apiKeyHelper` and outrank every other file. Not read today.
 - The server-managed cache `remote-settings.json` in the config directory. Not read today.

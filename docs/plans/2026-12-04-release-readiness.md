@@ -48,7 +48,7 @@ Every item ends with its eval. An item is done only when the eval gives the stat
 | M1 | Broker limits: queued task text held only in memory, hand-back with no checkpoint, no owner-approval record for external side effects, one thread | Each limit has a test that fails before the fix and passes after, or stays documented with its reason |
 | M2 | Store limits: no hash chain on events, one FIFO queue across roots | A tamper test on the event chain fails on a changed row |
 | M3 | Record schemas beyond the typed floor | Each newly typed field has a valid and an invalid fixture |
-| M4 | Sources found 2026-12-04, including fail-open gaps (managed settings, Codex managed layers): `docs/plans/2026-12-04-adapter-install-auth-findings.md`. Auth reader gaps: managed settings, identity overrides in a settings `env` block, Codex profile files, the variable that moves the Anthropic profile directory | Each source read has an ApiReference and a test with a seeded hazard |
+| M4 | Done 2026-12-04 for the file sources (19 of 19 mutants killed); MDM, registry and the Codex cloud bundle remain. Sources found 2026-12-04, including fail-open gaps (managed settings, Codex managed layers): `docs/plans/2026-12-04-adapter-install-auth-findings.md`. Auth reader gaps: managed settings, identity overrides in a settings `env` block, Codex profile files, the variable that moves the Anthropic profile directory | Each source read has an ApiReference and a test with a seeded hazard |
 | M5 | Static typing is not checked (`mypy` is not installed here) | `python3 -m mypy hivesos` exits 0 once installed in a scratch environment |
 | M6 | Repository settings still open: Discussions and a social preview image | The owner sets them. Nothing for an agent to do |
 
