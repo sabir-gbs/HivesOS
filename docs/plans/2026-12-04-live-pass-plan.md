@@ -28,6 +28,15 @@ Fourteen evals need no model call: they are live when they run on real hosts wit
 5. RT-09 and RT-20: the judge, `astra-judge` or `fable-judge`, which your global rules allow only on explicit request.
 6. RT-26: bring the Windows laptop online for one run.
 
+## Owner decisions recorded
+
+Recorded 2026-12-04T22:11:28Z from the owner's answers in the session (quoted as chosen):
+
+1. Audit round 1, one-call authorizations (A5-4), each used once, bound to commit `89a287a`, snapshot manifest sha256 `ee091995daa9ffee44f9aca060196e2fd536020a3261e379350dbebbe628fa97` and `HIVESOS.md` sha256 `5162662e66adf76206e5f83536e4b61440056e00616b7a7a53381a484d0f1848`: "Both (Recommended)" for `sol-auditor` (Codex) and `opus-auditor` (Claude Code). Judge: "astra-judge (Recommended)", whose option named one authorization on the same hashes.
+2. Live pacing: "Tier by tier (Recommended)". T0 and T1 are approved (1 Claude and 1 Codex call). T2 and T3 need a new approval each.
+3. Edge cases: "BLOCKED + decide later (Recommended)". The RT-08 rate-limit sub-case is owner-acknowledged BLOCKED; crash, budget and resume still run live. RT-16 waits for the owner to name a surface and the exact allowed actions.
+4. Spec freeze: `HIVESOS.md` at the hash above, from the owner's "go" on 2026-12-04.
+
 ## The 27 evals, itemized
 
 Tiers: T0 is local, no model call. T1 uses real clients but only status commands or blocked launches. T2 makes small benign calls. T3 runs real auditors and full loops. Claude calls go through `claude -p` and Codex calls through `codex exec`, both under the subscription login, never an API key.
