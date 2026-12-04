@@ -28,6 +28,7 @@ flowchart TB
 | State store | Durable leases, fencing tokens, append-only events | 5 | Done |
 | Broker and scheduler | The single authority that launches agents: leases, caps, dependency DAG, queues | 5 | Launch path, crash recovery (`Broker.recover`: adopt, release or hold for an operator) and a guarded retry or resume (`Broker.retry`, `hivesos/backoff.py`) and capacity rules for an unknown quota and audit headroom (`hivesos/capacity.py`) built on fake adapters (`hivesos/broker.py`). The dependency DAG and scheduling policy are planned |
 | Supervisor | Soft and idle health inspection that never ends a process for silence, a rate-limit pause that is not a stall, a hard budget that checkpoints, extends within the owner's bounded authorization and otherwise ends the lease as `timed-out`. State lives only in the store's events | 6 | Built on fake adapters (`hivesos/supervisor.py`). The checkpoint is a recorded decision point until the real adapters can checkpoint and resume. Isolation is planned |
+| Isolation | Platform-correct path containment, secret scan that names files and kinds and never values, staging of clean copies for read-only audit, proof that nothing was written | 4.1 | Built (`hivesos/isolation.py`). Nothing calls it yet: the audit runner (S6) will |
 | Provider adapters | One interface (discover, probe, start, poll, collect, cancel) over Claude Code, Codex and computer use | 4 | Argument builders (`hivesos/argv.py`), process-tree control (`hivesos/proctree.py`) and the `start`, `poll` and `cancel` interface with a fake are built. Real adapters are planned |
 | Evidence and evals | Hashed manifests, locked evals, independent replay | 7 | Planned |
 | Audit loop and judges | Three rounds, ten criteria, adjudication, release receipt | 7, 8 | Planned |
@@ -47,7 +48,7 @@ flowchart TB
 | Path | Contents |
 |---|---|
 | `HIVESOS.md` | The canonical specification |
-| `hivesos/` | Code: registry loader, budgets, state store, catalog and session lock, argument builders, process-tree control, broker, supervisor, auth-mode reading, read-only inventory, secret redaction, spec generator |
+| `hivesos/` | Code: registry loader, budgets, state store, catalog and session lock, argument builders, process-tree control, broker, supervisor, backoff and capacity rules, isolation, auth-mode reading, read-only inventory, secret redaction, spec generator |
 | `registry/`, `policies/` | Generated from the specification |
 | `docs/` | This document, the audit protocol, the security model, the generated role catalog, plans, learnings |
 | `examples/` | Runnable demos |
