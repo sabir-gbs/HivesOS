@@ -169,11 +169,12 @@ class FakeCodexTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "SIGINT to a child process and setsid have no Windows equivalent")
     def test_hang_sigint_ends_turn_and_leaves_grandchild(self) -> None:
         pidfile = self.tmp / "grandchild.pid"
-        proc = subprocess.Popen(self.argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env={**os.environ, "HIVES_FAKE_PIDFILE": str(pidfile)})
+        task = self.tmp / "task.txt"
+        task.write_bytes(b"scenario: hang\n")
+        with open(task, "rb") as stdin:  # a file, as the adapter gives it: communicate() on 3.11 and 3.12 flushes a closed stdin pipe
+            proc = subprocess.Popen(self.argv(), stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    env={**os.environ, "HIVES_FAKE_PIDFILE": str(pidfile)})
         self.addCleanup(proc.kill)
-        proc.stdin.write(b"scenario: hang\n")
-        proc.stdin.close()
         deadline = time.monotonic() + 30
         while not pidfile.exists() and time.monotonic() < deadline:
             time.sleep(0.05)

@@ -36,7 +36,7 @@ import tempfile
 import time
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 from hivesos import argv as cli
@@ -166,7 +166,7 @@ def env_value(env: Mapping[str, str], name: str) -> str | None:
 def claude_managed_dir(*, windows: bool = WINDOWS) -> Path:
     """The documented system directory of managed-settings.json and managed-settings.d/."""
     if windows:
-        return Path(PureWindowsPath("C:/Program Files/ClaudeCode"))
+        return Path("C:\\Program Files\\ClaudeCode")  # one string: Path(PureWindowsPath(...)) re-splits it on POSIX under Python 3.11
     return Path("/Library/Application Support/ClaudeCode") if sys.platform == "darwin" else Path("/etc/claude-code")
 
 
