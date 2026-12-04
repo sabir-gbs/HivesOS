@@ -22,11 +22,11 @@ SNAPSHOTS = {n: sha(f"conformance snapshot {n}".encode()) for n in (1, 2, 3)}
 MANIFESTS = {n: sha(f"conformance manifest {n}".encode()) for n in (1, 2, 3)}
 
 
-def three_round_ledger(results: Mapping[str, str] | None = None, *, findings: bool = True, close: bool = True) -> Ledger:
+def three_round_ledger(results: Mapping[str, str] | None = None, *, findings: bool = True, close: bool = True, ledger_class: type[Ledger] = Ledger) -> Ledger:
     """Three rounds, each with one finding and one baseline eval, every eval passed on its round's snapshot. `results` then sets the status of an eval on the
     final snapshot after the rounds closed (a later failure or a result that is not a pass), or `none` leaves an eval with no result so its round cannot close."""
     results = results or {}
-    ledger = Ledger("root-1")
+    ledger = ledger_class("root-1")
     for n in (1, 2, 3):
         plan = Plan(n, SNAPSHOTS[n], RUBRIC, {f"F-{n}": (f"ev-{n}",)} if findings else {}, (f"base-{n}",))
         assert ledger.open_round(plan) == []

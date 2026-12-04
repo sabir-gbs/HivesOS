@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from conformance import EVAL_IDS, Fixture, Run, execute, fixtures, variant
+from conformance.runner import _play
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -105,6 +106,14 @@ class RegistryTests(unittest.TestCase):
                 self.assertEqual((got.status, got.problems), ("FAKE_PASS", ()))
                 self.assertGreaterEqual(len(got.controls), 1)
                 self.assertGreaterEqual(got.checks, 5)
+
+    def test_every_planted_fault_is_caught_by_a_failed_check_and_not_only_by_a_crash(self) -> None:
+        for eval_id, fix in fixtures().items():
+            for name, bad in fix.sabotage.items():
+                with self.subTest(f"{eval_id}: {name}"):
+                    failures = _play(fix, bad).failures
+                    self.assertTrue(failures)
+                    self.assertFalse(all(f.startswith("error:") for f in failures), failures[0])
 
 
 class CommandTests(unittest.TestCase):

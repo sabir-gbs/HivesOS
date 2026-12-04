@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Fixtures for the audit, evidence and release evals: RT-09, RT-13, RT-21, RT-22, RT-23, RT-24 and RT-25."""
+"""Fixtures for the audit, figures, grounding, API, security and release evals: RT-09, RT-13, RT-21, RT-22, RT-23, RT-24 and RT-25."""
 from __future__ import annotations
 
 import json
