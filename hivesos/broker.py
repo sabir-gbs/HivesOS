@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from functools import cache
 from typing import Callable, Literal, Mapping, Protocol
 
@@ -40,6 +41,7 @@ from hivesos.registry import load_roles
 from hivesos.store import ID_RE, PROVIDER_SCOPE, Lease, StaleFence, Store
 
 ACTION = re.compile(r"^[a-z][a-z-]{0,31}$")
+CANCEL_STATES = ("cancelled", "timed-out", "blocked")  # the final states of a lease the broker ends on purpose
 
 
 class LaunchRefused(Exception):
@@ -71,6 +73,9 @@ class RunStatus:
     state: Literal["running", "exited", "failed"]  # failed: the provider reported a terminal error, the process may still run
     exit_code: int | None = None
     detail: str = ""
+    last_event: datetime | None = None  # when the provider last showed activity, if it says
+    tool_running: bool = False
+    rate_limited_until: datetime | None = None  # the provider asked for a pause until then, if it says
 
 
 class Adapter(Protocol):
@@ -93,6 +98,7 @@ class _Run:
     token: int
     adapter: Adapter
     handle: str
+    status: RunStatus | None = None  # what the latest successful poll returned
     unconfirmed: bool = False  # the end was reported as unconfirmed; say so once
     poll_failed: bool = False  # the last poll raised; say so once
 
@@ -228,6 +234,7 @@ class Broker:
                     self._store.note(lease.root_id, lease.lease_id, "broker-poll-error", error=redact.redact(str(exc), self._env))
                 continue
             run.poll_failed = False
+            run.status = status
             if status.state in ("exited", "failed"):  # any other status, including one this broker does not know, is not an end
                 _, released = self._end(lease, run, "completed" if status.state == "exited" and status.exit_code == 0 else "failed")
                 if released:
@@ -266,10 +273,21 @@ class Broker:
             raise NotOwned(lease_id)
         return run
 
-    def cancel(self, lease_id: int) -> Termination:
+    def owns(self, lease_id: int) -> bool:
+        """True while this broker started the lease in this session and still holds its slot."""
+        return lease_id in self._runs
+
+    def last_status(self, lease_id: int) -> RunStatus | None:
+        """What the latest successful poll of this lease returned, or None if it was never polled or is not owned."""
+        run = self._runs.get(lease_id)
+        return run.status if run else None
+
+    def cancel(self, lease_id: int, final_state: str = "cancelled") -> Termination:
+        if final_state not in CANCEL_STATES:
+            raise ValueError(f"final_state must be one of {CANCEL_STATES}")
         run = self._owned(lease_id)
         self._store.assert_current(lease_id, run.token)  # a fenced-out holder must not kill anything
-        return self._end(self._store.get_lease(lease_id), run, "cancelled")[0]
+        return self._end(self._store.get_lease(lease_id), run, final_state)[0]
 
     def transition(self, lease_id: int, new_state: str) -> Lease:
         return self._store.transition(lease_id, self._owned(lease_id).token, new_state)

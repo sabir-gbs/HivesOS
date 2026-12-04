@@ -466,6 +466,26 @@ class BrokerSupportTests(Base):
             with self.assertRaises(ValueError, msg=forged):
                 self.s.note("r", None, forged)
 
+    def test_root_deadline_is_the_utc_deadline_or_none_and_an_unknown_root_is_refused(self) -> None:
+        self.s.create_root("d", deadline=T0 + timedelta(minutes=30))
+        self.assertEqual(self.s.root_deadline("d"), T0 + timedelta(minutes=30))
+        self.assertEqual(self.s.root_deadline("d").utcoffset(), timedelta(0))  # type: ignore[union-attr]
+        self.assertIsNone(self.s.root_deadline("r"))
+        with self.assertRaises(KeyError):
+            self.s.root_deadline("nope")
+
+    def test_lease_events_are_that_leases_events_only_and_in_order(self) -> None:
+        a, b = self.acq("a").lease, self.acq("b").lease
+        self.s.note("r", a.lease_id, "broker-x", n=1)
+        self.s.note("r", b.lease_id, "broker-x", n=2)
+        self.s.note("r", a.lease_id, "broker-y")
+        events = self.s.lease_events(a.lease_id)
+        self.assertEqual([e["kind"] for e in events], ["granted", "broker-x", "broker-y"])
+        self.assertEqual({e["lease_id"] for e in events}, {a.lease_id})
+        self.assertEqual(events[1]["payload"], {"n": 1})
+        self.assertEqual(sorted(events[0]), ["kind", "lease_id", "payload", "root_id", "seq", "ts"])
+        self.assertEqual(self.s.lease_events(9999), [])
+
 
 if __name__ == "__main__":
     unittest.main()

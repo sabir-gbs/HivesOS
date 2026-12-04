@@ -7,6 +7,7 @@ assert that nothing was started without a lease and that a process was ended bef
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Callable
 
 from hivesos.auth import AuthReading
@@ -32,6 +33,9 @@ class FakeProc:
     detail: str = ""
     alive: bool = True  # the leader or any child is still running
     stubborn: bool = False  # cancel() cannot confirm that the tree ended
+    last_event: datetime | None = None  # what the provider says about its latest activity
+    tool_running: bool = False
+    rate_limited_until: datetime | None = None
 
 
 class FakeAdapter:
@@ -71,7 +75,7 @@ class FakeAdapter:
         if self.poll_error is not None:
             raise self.poll_error
         p = self.procs[handle]
-        return RunStatus(p.state, p.exit_code, p.detail)
+        return RunStatus(p.state, p.exit_code, p.detail, p.last_event, p.tool_running, p.rate_limited_until)
 
     def cancel(self, handle: str) -> Termination:
         self.cancelled.append(handle)

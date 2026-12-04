@@ -530,11 +530,23 @@ class Store:
         ).fetchone()[0]
         return held > 0 and waiting == held and kids > 0
 
+    @staticmethod
+    def _event(r: sqlite3.Row) -> dict[str, Any]:
+        return {"seq": r["seq"], "ts": r["ts_utc"], "root_id": r["root_id"], "lease_id": r["lease_id"], "kind": r["kind"],
+                "payload": json.loads(r["payload"])}
+
     def events(self, root_id: str | None = None) -> list[dict[str, Any]]:
         sql, args = ("SELECT * FROM events ORDER BY seq", ()) if root_id is None else (
             "SELECT * FROM events WHERE root_id = ? ORDER BY seq", (root_id,))
-        return [
-            {"seq": r["seq"], "ts": r["ts_utc"], "root_id": r["root_id"], "lease_id": r["lease_id"], "kind": r["kind"],
-             "payload": json.loads(r["payload"])}
-            for r in self._conn.execute(sql, args)
-        ]
+        return [self._event(r) for r in self._conn.execute(sql, args)]
+
+    def lease_events(self, lease_id: int) -> list[dict[str, Any]]:
+        """The events of one lease, in order."""
+        return [self._event(r) for r in self._conn.execute("SELECT * FROM events WHERE lease_id = ? ORDER BY seq", (lease_id,))]
+
+    def root_deadline(self, root_id: str) -> datetime | None:
+        """The root task's UTC deadline, or None when it has none."""
+        row = self._conn.execute("SELECT deadline_utc FROM roots WHERE root_id = ?", (root_id,)).fetchone()
+        if row is None:
+            raise KeyError(root_id)
+        return datetime.fromisoformat(row["deadline_utc"]) if row["deadline_utc"] else None

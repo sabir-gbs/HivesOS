@@ -8,7 +8,7 @@ from pathlib import Path
 
 from hivesos import argv
 from hivesos.auth import AuthReading
-from hivesos.broker import Broker, LaunchRequest, NotOwned
+from hivesos.broker import Broker, LaunchRequest, NotOwned, RunStatus
 from hivesos.store import InvalidTransition, StaleFence, Store
 from tests.fakes import FakeAdapter, pem, subscription
 
@@ -383,6 +383,51 @@ class SettleTests(Base):
         self.claude.finish("fake:1")
         self.broker.pump()
         self.assertEqual([h for _, h in self.claude.started], ["fake:1", "fake:2"])
+
+
+class ObservationTests(Base):
+    """What a supervisor needs from the broker: who it owns, the last status it saw, and a timed-out end."""
+
+    def test_a_status_carries_optional_health_facts_and_defaults_to_none(self) -> None:
+        s = RunStatus("running")
+        self.assertEqual((s.exit_code, s.detail, s.last_event, s.tool_running, s.rate_limited_until), (None, "", None, False, None))
+        s = RunStatus("running", None, "x", T0, True, T0 + timedelta(minutes=5))
+        self.assertEqual((s.last_event, s.tool_running, s.rate_limited_until), (T0, True, T0 + timedelta(minutes=5)))
+
+    def test_the_broker_owns_only_the_leases_it_started_and_that_still_run(self) -> None:
+        a = self.go("a")
+        self.assertTrue(self.broker.owns(a.lease.lease_id))
+        self.assertFalse(self.broker.owns(999))
+        later = Broker(self.store, {"claude-code": FakeAdapter()}, env=self.env, auth=self.auth)
+        self.assertFalse(later.owns(a.lease.lease_id))
+        self.broker.cancel(a.lease.lease_id)
+        self.assertFalse(self.broker.owns(a.lease.lease_id))
+
+    def test_the_last_status_is_what_the_latest_successful_poll_returned(self) -> None:
+        a = self.go("a")
+        self.assertIsNone(self.broker.last_status(a.lease.lease_id))  # nothing polled yet
+        self.claude.procs["fake:1"].last_event = T0
+        self.claude.procs["fake:1"].tool_running = True
+        self.broker.pump()
+        self.assertEqual(self.broker.last_status(a.lease.lease_id), RunStatus("running", None, "", T0, True, None))
+        self.claude.poll_error = OSError("gone")
+        self.broker.pump()
+        self.assertEqual(self.broker.last_status(a.lease.lease_id).last_event, T0)  # type: ignore[union-attr]  # a failed poll keeps the last good one
+        self.assertIsNone(self.broker.last_status(999))
+
+    def test_a_timed_out_end_is_recorded_as_timed_out_and_not_as_cancelled(self) -> None:
+        a = self.go("a")
+        self.assertTrue(self.broker.cancel(a.lease.lease_id, "timed-out").confirmed)
+        self.assertEqual(self.store.get_lease(a.lease.lease_id).final_state, "timed-out")
+
+    def test_only_a_cancel_family_final_state_is_accepted_and_nothing_is_touched_otherwise(self) -> None:
+        a = self.go("a")
+        for bad in ("completed", "failed", "running", "", None):
+            with self.assertRaises(ValueError, msg=bad):
+                self.broker.cancel(a.lease.lease_id, bad)  # type: ignore[arg-type]
+        self.assertEqual((self.claude.cancelled, self.store.get_lease(a.lease.lease_id).state), ([], "running"))
+        self.assertTrue(self.broker.cancel(a.lease.lease_id, "blocked").confirmed)
+        self.assertEqual(self.store.get_lease(a.lease.lease_id).final_state, "blocked")
 
 
 class CancelTests(Base):
