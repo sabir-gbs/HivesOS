@@ -114,6 +114,16 @@ class CapacityTests(Base):
         self.assertEqual(codex, ["granted", "granted", "queued", "queued"])
         self.assertEqual(claude, ["granted", "queued"])
 
+    def test_raising_a_limit_grants_the_requests_queued_behind_it_in_order(self) -> None:
+        self.s.set_limit("provider:codex", 1)
+        out = [self.acq(f"c{i}", role="backend-worker") for i in range(3)]
+        self.assertEqual([o.status for o in out], ["granted", "queued", "queued"])
+        self.s.set_limit("provider:codex", 2)
+        self.assertEqual((self.s.held_count("r"), self.s.queued_count("r")), (2, 1))
+        self.assertEqual(self.s.lease_for_request(out[1].request_id).state, "reserved")
+        self.s.set_limit("provider:codex", 0)  # lowering never ends a lease or grants anything
+        self.assertEqual((self.s.held_count("r"), self.s.queued_count("r")), (2, 1))
+
     def test_limits_are_shared_across_roots(self) -> None:
         self.s.create_root("r2")
         self.s.set_limit("machine", 2)

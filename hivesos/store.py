@@ -254,12 +254,14 @@ class Store:
             self._emit(c, root_id, None, "root-created", max_live=max_live)
 
     def set_limit(self, scope: str, max_live: int) -> None:
-        """Limit live leases for 'machine', 'provider:<name>' or any resource such as 'desktop:main'. Unset means unlimited."""
+        """Limit live leases for 'machine', 'provider:<name>' or any resource such as 'desktop:main'. Unset means unlimited.
+        Raising a limit grants the queued requests it now admits; lowering one never ends a lease."""
         if not SCOPE_RE.fullmatch(scope) or max_live < 0:
             raise ValueError("invalid limit")
         with self._tx() as c:
             c.execute("INSERT OR REPLACE INTO limits(scope, max_live) VALUES (?, ?)", (scope, max_live))
             self._emit(c, None, None, "limit-set", scope=scope, max_live=max_live)
+            self._dispatch(c)  # a higher limit may admit requests that were queued behind it
 
     # ---- launch intents -------------------------------------------------------------------------
 

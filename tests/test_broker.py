@@ -10,6 +10,7 @@ from pathlib import Path
 from hivesos import argv
 from hivesos.auth import AuthReading
 from hivesos.backoff import BackoffPolicy
+from hivesos.capacity import CapacityPolicy
 from hivesos.broker import Broker, LaunchRequest, NotOwned, Presence, RunStatus
 from hivesos.store import InvalidTransition, StaleFence, Store
 from tests.fakes import FakeAdapter, pem, subscription
@@ -1247,6 +1248,158 @@ class RetryTests(FailureBase):
         self.assertEqual(self.broker.retry(a.lease_id, self.req2("a", 2)).status, "start-unknown")  # the same key again: no second process
         self.assertEqual((self.claude.resumed, len(self.claude.started)), ([], 1))
         self.assertEqual(len(self.payloads("broker-retry")), 1)
+
+
+class CapacityTests(Base):
+    """RT-19 on fakes: a quota that is unknown or a provider that is unavailable. HIVESOS.md section 5 and section 4.2 item 3."""
+
+    def with_policy(self, *, cap: int = 2, headroom: int = 0) -> None:
+        self.broker = Broker(self.store, {"claude-code": self.claude, "codex": self.codex}, env=self.env, auth=self.auth,
+                             capacity=CapacityPolicy(unknown_quota_cap=cap, audit_headroom=headroom))
+
+    def blocked(self, out, *reasons: str) -> None:  # type: ignore[no-untyped-def]
+        self.assertEqual((out.status, out.reasons), ("blocked", reasons))
+
+    def test_without_a_policy_nothing_changes_and_no_limit_is_written(self) -> None:
+        self.assertEqual([self.go(f"w{i}").status for i in range(4)], ["started"] * 4)
+        self.assertEqual(self.sql("SELECT scope FROM limits WHERE scope LIKE 'quota:%'"), [])
+        self.assertEqual(self.sql("SELECT resource FROM lease_resources WHERE resource LIKE 'quota:%'"), [])
+
+    def test_a_policy_adds_its_scope_to_the_callers_resources_and_never_replaces_them(self) -> None:
+        self.with_policy()
+        lease = self.go("a", resources=("desktop:main",)).lease
+        self.assertEqual(self.sql(f"SELECT resource FROM lease_resources WHERE lease_id = {lease.lease_id} AND resource <> 'machine' ORDER BY resource"),
+                         [("desktop:main",), ("provider:claude-code",), ("quota:claude-code",)])
+
+    def test_an_unknown_root_fails_the_same_way_with_or_without_a_policy(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unknown root"):
+            self.go("a", root="nope")
+        self.with_policy()
+        with self.assertRaisesRegex(ValueError, "unknown root"):
+            self.go("a", root="nope")
+
+    def test_a_policy_writes_one_conservative_limit_per_provider_at_start(self) -> None:
+        self.with_policy(cap=3)
+        self.assertEqual(self.sql("SELECT scope, max_live FROM limits WHERE scope LIKE 'quota:%' ORDER BY scope"),
+                         [("quota:claude-code", 3), ("quota:codex", 3)])
+
+    def test_an_unknown_quota_caps_each_provider_and_the_rest_queue_until_a_slot_frees(self) -> None:
+        self.with_policy(cap=2)
+        first, second, third = (self.go(f"w{i}") for i in range(3))
+        self.assertEqual((first.status, second.status, third.status, len(self.claude.started)), ("started", "started", "queued", 2))
+        self.assertEqual(self.go("c0", role="backend-worker").status, "started")  # another provider has its own cap
+        self.claude.finish(first.lease.handle)
+        self.broker.pump()
+        self.assertEqual((len(self.claude.started), self.store.held_count("r")), (3, 3))
+
+    def test_a_provider_reported_available_lifts_the_cap_and_starts_what_queued(self) -> None:
+        self.with_policy(cap=1)
+        self.go("a")
+        queued = self.go("b")
+        self.assertEqual(queued.status, "queued")
+        self.broker.set_provider_status("claude-code", "available", "probe-ok")
+        self.assertEqual((len(self.claude.started), self.store.held_count("r")), (2, 2))
+        self.assertEqual([e["payload"] for e in self.store.events() if e["kind"] == "broker-provider-status"], [{"provider": "claude-code", "status": "available", "reason": "probe-ok"}])
+        self.broker.set_provider_status("claude-code", "unknown", "probe-stale")  # back to the conservative cap
+        self.assertEqual(self.sql("SELECT max_live FROM limits WHERE scope = 'quota:claude-code'"), [(1,)])
+
+    def test_an_unavailable_provider_takes_no_launch_and_nothing_is_routed_elsewhere(self) -> None:
+        self.with_policy()
+        self.broker.set_provider_status("codex", "unavailable", "cli-missing")
+        self.blocked(self.go("a", role="sol-auditor"), "provider-unavailable:codex")
+        self.assertEqual((self.live(), self.claude.started, self.codex.started), (0, [], []))
+        self.assertEqual(self.payloads("broker-launch-blocked")[0]["reasons"], ["provider-unavailable:codex"])  # reported, never silently omitted
+        self.broker.set_provider_status("codex", "available", "cli-found")
+        self.assertEqual(self.go("a", role="sol-auditor").status, "started")
+
+    def test_provider_status_works_without_a_policy_too(self) -> None:
+        self.broker.set_provider_status("claude-code", "unavailable", "rate-limited")
+        self.blocked(self.go("a"), "provider-unavailable:claude-code")
+        self.broker.set_provider_status("claude-code", "available", "back")
+        self.assertEqual((self.go("b").status, self.sql("SELECT scope FROM limits WHERE scope LIKE 'quota:%'")), ("started", []))  # no policy, no limit
+
+    def test_an_unavailable_provider_keeps_the_conservative_cap_for_when_it_comes_back_unknown(self) -> None:
+        self.with_policy(cap=2)
+        self.broker.set_provider_status("claude-code", "available", "probe-ok")
+        self.broker.set_provider_status("claude-code", "unavailable", "rate-limited")
+        self.assertEqual(self.sql("SELECT max_live FROM limits WHERE scope = 'quota:claude-code'"), [(2,)])
+
+    def test_a_work_launch_is_blocked_when_an_audit_provider_is_unavailable_but_audits_still_run(self) -> None:
+        self.with_policy()
+        self.broker.set_provider_status("codex", "unavailable", "cli-missing")
+        self.blocked(self.go("w"), "audit-headroom:provider-unavailable:codex")  # sol-auditor and astra-judge both run on codex: one reason
+        self.assertEqual(self.go("a", role="opus-auditor").status, "started")  # an audit role is never blocked by headroom
+        self.assertEqual(self.go("v", role="numerical-verifier").status, "started")  # nor a verification role
+        self.assertEqual(self.claude.started[0][1], "fake:1")
+
+    def test_a_policy_without_the_provider_problem_lets_work_go(self) -> None:
+        self.with_policy()
+        self.assertEqual(self.go("w").status, "started")
+
+    def test_the_root_must_keep_the_headroom_after_the_work_launchs_own_hard_budget(self) -> None:
+        self.with_policy(cap=6, headroom=60)
+        self.store.create_root("d", max_live=4, deadline=T0 + 100 * MIN)  # general-worker hard budget: 30
+        self.assertEqual(self.go("a", root="d").status, "started")  # 100 left, 30 for the worker, 70 kept
+        self.clock.now = T0 + 10 * MIN
+        self.assertEqual(self.go("b", root="d").status, "started")  # 90 - 30 = 60: exactly the headroom is allowed
+        self.clock.now = T0 + 11 * MIN
+        self.blocked(self.go("c", root="d"), "audit-headroom:no-time")  # 89 - 30 = 59
+        self.assertEqual(self.go("d", root="d", role="opus-auditor").status, "started")  # audits are not held back
+        self.assertEqual(self.payloads("broker-launch-blocked", "d")[0]["reasons"], ["audit-headroom:no-time"])
+
+    def test_a_worker_with_less_time_than_its_budget_is_measured_by_the_time_it_has(self) -> None:
+        self.with_policy(headroom=10)
+        self.store.create_root("d", max_live=4, deadline=T0 + 35 * MIN)
+        self.clock.now = T0 + 20 * MIN  # 15 left: the worker's budget is 15, nothing is kept
+        self.blocked(self.go("a", root="d"), "audit-headroom:no-time")
+
+    def test_a_root_whose_time_has_run_out_blocks_work_even_with_no_headroom_asked_for(self) -> None:
+        self.with_policy(headroom=0)
+        self.store.create_root("d", max_live=4, deadline=T0 + 5 * MIN)
+        self.clock.now = T0 + 10 * MIN
+        self.blocked(self.go("a", root="d"), "audit-headroom:no-time")
+
+    def test_a_root_with_no_deadline_has_no_time_headroom_to_protect(self) -> None:
+        self.with_policy(headroom=10**6)
+        self.assertEqual(self.go("a").status, "started")
+
+    def test_zero_headroom_never_blocks_on_time(self) -> None:
+        self.with_policy(headroom=0)
+        self.store.create_root("d", max_live=4, deadline=T0 + 31 * MIN)
+        self.assertEqual(self.go("a", root="d").status, "started")
+
+    def test_every_reason_is_reported_together_in_the_documented_order(self) -> None:
+        self.with_policy(headroom=60)
+        self.env["ANTHROPIC_API_KEY"] = SECRET
+        self.store.create_root("d", max_live=4, deadline=T0 + 40 * MIN)
+        self.broker.set_provider_status("claude-code", "unavailable", "rate-limited")
+        self.broker.set_provider_status("codex", "unavailable", "cli-missing")
+        out = self.go("a", root="d")
+        self.assertEqual(out.reasons, ("billing-env:ANTHROPIC_API_KEY", "provider-unavailable:claude-code", "audit-headroom:provider-unavailable:claude-code",
+                                       "audit-headroom:provider-unavailable:codex", "audit-headroom:no-time"))
+        self.assertNotIn(SECRET.encode(), self.database_bytes())
+
+    def test_a_status_must_be_a_known_provider_and_word(self) -> None:
+        for args in ((["codex"], "available", "x"), ("nobody", "unavailable", "x"), ("codex", "plenty", "x"), ("codex", "available", "has a space"), ("codex", "available", ""),
+                     (None, "available", "x"), ("codex", None, "x"), ("codex", "available", 5)):
+            with self.subTest(args), self.assertRaises(ValueError):
+                self.broker.set_provider_status(*args)  # type: ignore[arg-type]
+        self.assertEqual([e["payload"] for e in self.store.events() if e["kind"] == "broker-provider-status"], [])
+
+    def test_the_capacity_report_never_makes_up_a_quota(self) -> None:
+        self.with_policy(cap=2)
+        self.go("a")
+        self.broker.set_provider_status("codex", "unavailable", "cli-missing")
+        report = self.broker.capacity_report()
+        self.assertEqual(report, {
+            "claude-code": {"status": "unknown", "quota": "unknown", "cap": 2, "live": 1},
+            "codex": {"status": "unavailable", "quota": "unknown", "cap": None, "live": 0},
+        })
+        self.broker.set_provider_status("claude-code", "available", "probe-ok")
+        self.assertEqual(self.broker.capacity_report()["claude-code"], {"status": "available", "quota": "unknown", "cap": None, "live": 1})
+
+    def test_the_report_without_a_policy_has_no_cap(self) -> None:
+        self.assertEqual(self.broker.capacity_report()["claude-code"], {"status": "unknown", "quota": "unknown", "cap": None, "live": 0})
 
 
 if __name__ == "__main__":

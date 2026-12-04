@@ -15,6 +15,12 @@ The adapter interface is `start`, `poll`, `cancel` and `locate`. `start` returns
 certain nothing was started, and any other exception means a process may exist, so the lease is held for reconciliation and
 the start is never repeated. Silence is not failure: poll never ends a process that reports it is running.
 
+Quota and availability (section 5, RT-19): every provider starts as `unknown`, and a quota is never made up. With a `CapacityPolicy`, at most
+`unknown_quota_cap` leases run on a provider while its status is unknown and the rest queue; `set_provider_status` records `available` (the cap
+lifts), `unknown` (it returns) or `unavailable` (no launch to it at all, never routed to another provider). A work launch is also blocked when the
+provider of a mandatory audit role is unavailable or when the root would not keep `audit_headroom` minutes after the launch's own hard budget.
+Audit and verification roles are never held back by headroom. Statuses are in memory, so a restart starts every provider as unknown again.
+
 A failed run is recorded by kind when the adapter says which: `rate-limit` ends the lease `failed` and advises a bounded wait, `auth`
 and `quota` end it `blocked` and stop retries (section 4.2 item 3: waited out or reported, never an API). `retry()` is the only way to
 relaunch a work package: it refuses while the prior execution holds its slot, active or unknown, honours the advised wait and the stop,
@@ -44,6 +50,7 @@ Known limits (shortcuts), each with its upgrade path:
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from fractions import Fraction
@@ -53,14 +60,21 @@ from typing import Callable, Literal, Mapping, Protocol
 from hivesos import argv, redact
 from hivesos.auth import AuthReading, is_reason
 from hivesos.backoff import BackoffExhausted, BackoffPolicy, NoTimeToWait, retry_delay
+from hivesos.budget import LaunchBlocked, effective_budget
+from hivesos.capacity import CapacityPolicy, is_work_role
 from hivesos.proctree import Termination
 from hivesos.registry import load_roles
-from hivesos.store import ID_RE, PROVIDER_SCOPE, InvalidTransition, Lease, StaleFence, Store, UnknownLease
+from hivesos.store import HARD_CEILING, ID_RE, PROVIDER_SCOPE, InvalidTransition, Lease, StaleFence, Store, UnknownLease
 
 ACTION = re.compile(r"^[a-z][a-z-]{0,31}$")
 CANCEL_STATES = ("cancelled", "timed-out", "blocked")  # the final states of a lease the broker ends on purpose
 FAILURE_KINDS = ("rate-limit", "auth", "quota")  # what an adapter may say went wrong; anything else is a plain failure
 MICROSECOND = timedelta(microseconds=1)
+PROVIDER_STATUSES = ("available", "unknown", "unavailable")
+
+
+def _minutes(delta: timedelta) -> Fraction:
+    return Fraction(delta // MICROSECOND, 60_000_000)
 
 
 class LaunchRefused(Exception):
@@ -152,14 +166,18 @@ class Broker:
     """env is the live mapping the broker checks at every launch, normally os.environ. It is never copied or logged."""
 
     def __init__(self, store: Store, adapters: Mapping[str, Adapter], *, env: Mapping[str, str], auth: Callable[[str], AuthReading],
-                 backoff: BackoffPolicy | None = None) -> None:
-        self._store, self._adapters, self._env, self._auth, self._backoff = store, dict(adapters), env, auth, backoff
+                 backoff: BackoffPolicy | None = None, capacity: CapacityPolicy | None = None) -> None:
+        self._store, self._adapters, self._env, self._auth, self._backoff, self._capacity = store, dict(adapters), env, auth, backoff, capacity
+        self._provider_status: dict[str, str] = {provider: "unknown" for provider in self._adapters}  # a quota is unknown until something says otherwise
         self._pending: dict[int, LaunchRequest] = {}  # request id -> request, held until its process starts
         self._resumes: dict[int, str] = {}  # request id -> the session to resume instead of starting a new one
         self._runs: dict[int, _Run] = {}  # lease id -> what this broker needs to act on the lease
         self._refusals: dict[int, str] = {}
         self.epoch = store.begin_session()
         store.quarantine_unhandled()
+        if capacity is not None:
+            for provider in self._adapters:
+                store.set_limit(f"quota:{provider}", capacity.unknown_quota_cap)
 
     # ---- launching ------------------------------------------------------------------------------
 
@@ -180,7 +198,8 @@ class Broker:
             return Launch("blocked", reasons=tuple(reasons))
         out = self._store.acquire(
             request.root_id, work_package=request.work_package, attempt=request.attempt, invocation_id=request.invocation_id,
-            role=request.role, parent_lease_id=request.parent_lease_id, purpose=request.purpose, resources=request.resources)
+            role=request.role, parent_lease_id=request.parent_lease_id, purpose=request.purpose,
+            resources=(*request.resources, f"quota:{provider}") if self._capacity is not None else request.resources)
         if out.status == "denied":
             return Launch("denied", reasons=(out.reason or "",), request_id=out.request_id, existing=out.existing)
         if not out.existing:
@@ -207,7 +226,53 @@ class Broker:
             found.append(f"external-side-effect:{action if isinstance(action, str) and ACTION.fullmatch(action) else 'invalid'}")
         if provider not in self._adapters:
             found.append(f"no-adapter:{provider}")
+        if self._provider_status.get(provider) == "unavailable":
+            found.append(f"provider-unavailable:{provider}")
+        return found + self._headroom_blockers(request)
+
+    def _headroom_blockers(self, request: LaunchRequest) -> list[str]:
+        """Why a work launch would leave too little for the audits and verification that must follow it (section 5). Audit and verification roles have none."""
+        policy = self._capacity
+        if policy is None or not is_work_role(request.role):
+            return []
+        found: list[str] = []
+        for role in policy.audit_roles:
+            reason = f"audit-headroom:provider-unavailable:{_providers()[role]}"
+            if self._provider_status.get(_providers()[role]) == "unavailable" and reason not in found:
+                found.append(reason)
+        try:
+            deadline = self._store.root_deadline(request.root_id)
+        except KeyError:  # an unknown root is the store's to report
+            deadline = None
+        if deadline is not None:
+            left = _minutes(deadline - self._store.now())  # effective_budget clamps a negative time to none
+            try:
+                kept = left - effective_budget(request.role, left).hard
+            except LaunchBlocked:
+                kept = Fraction(-1)
+            if kept < policy.audit_headroom:
+                found.append("audit-headroom:no-time")
         return found
+
+    # ---- provider status ------------------------------------------------------------------------
+
+    def set_provider_status(self, provider: str, status: str, reason: str) -> None:
+        """Record that a provider is `available`, `unknown` or `unavailable`, and why (a plain word such as `cli-missing`). With a policy, `available`
+        lifts the unknown-quota cap and `unknown` restores it, and anything that queued behind the cap starts."""
+        if not isinstance(provider, str) or provider not in self._provider_status or status not in PROVIDER_STATUSES or not isinstance(reason, str) or not ID_RE.fullmatch(reason):
+            raise ValueError("a known provider, a status of available, unknown or unavailable, and a plain-word reason are required")
+        self._provider_status[provider] = status
+        if self._capacity is not None:  # a provider that is not known to be available keeps the conservative cap
+            self._store.set_limit(f"quota:{provider}", HARD_CEILING if status == "available" else self._capacity.unknown_quota_cap)
+        self._store.note(None, None, "broker-provider-status", provider=provider, status=status, reason=reason)
+        self._start_reserved()
+
+    def capacity_report(self) -> dict[str, dict[str, object]]:
+        """Per provider: its status, its quota (always `unknown` until an adapter exposes a usage signal), the cap in force and the leases it holds."""
+        live = Counter(lease.provider for lease in self._store.live_leases())
+        return {provider: {"status": status, "quota": "unknown",
+                           "cap": self._capacity.unknown_quota_cap if self._capacity is not None and status == "unknown" else None,
+                           "live": live.get(provider, 0)} for provider, status in self._provider_status.items()}
 
     def _auth_blockers(self, provider: str) -> list[str]:
         """The reasons the provider's login is not the owner's subscription. Whatever cannot be read, or is not a reason `hivesos.auth` can produce, reads as unreadable."""
@@ -377,9 +442,9 @@ class Broker:
             waits = sum(1 for e in self._store.events(lease.root_id) if e["kind"] == "broker-failure"
                         and e["payload"].get("failure") == "rate-limit" and e["payload"].get("work_package") == lease.work_package)
             until = status.rate_limited_until
-            asked = Fraction((until - now) // MICROSECOND, 60_000_000) if isinstance(until, datetime) and until.tzinfo is not None and until > now else None
+            asked = _minutes(until - now) if isinstance(until, datetime) and until.tzinfo is not None and until > now else None
             deadline = self._store.root_deadline(lease.root_id)
-            left = None if deadline is None else max(Fraction(0), Fraction((deadline - now) // MICROSECOND, 60_000_000))
+            left = None if deadline is None else max(Fraction(0), _minutes(deadline - now))
             try:
                 delay = retry_delay(self._backoff, waits, provider_wait=asked, remaining_root=left)
             except BackoffExhausted:
