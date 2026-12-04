@@ -101,6 +101,7 @@ git clone https://github.com/sabir-gbs/HivesOS.git
 cd HivesOS
 python3 -m unittest discover -s tests -t .   # run the tests
 python3 -m examples.lease_demo               # watch the lease store enforce a cap
+python3 -m conformance                       # run the runtime evals on fakes, one line each
 python3 -m hivesos.specgen --check           # confirm generated files match the spec
 ```
 
@@ -111,6 +112,7 @@ python3 -m hivesos.specgen --check           # confirm generated files match the
 | [HIVESOS.md](HIVESOS.md) | The canonical specification |
 | [docs/](docs) | Architecture, audit protocol, security model, role catalog, build plan, proposals |
 | `hivesos/` | Registry loader, budgets, lease store, spec generator |
+| `conformance/` | The runtime acceptance evals as scenarios on fakes, each with planted faults it must catch |
 | `examples/`, `tests/` | Runnable demos and unit tests |
 | [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) | Guidance for coding agents working in this repo |
 
