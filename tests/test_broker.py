@@ -11,6 +11,7 @@ from hivesos import argv
 from hivesos.auth import AuthReading
 from hivesos.backoff import BackoffPolicy
 from hivesos.capacity import CapacityPolicy
+from hivesos.computeruse import ComputerUse, VerifiedAdapter, claim_surface, host_platform
 from hivesos.broker import Broker, LaunchRequest, NotOwned, Presence, RunStatus
 from hivesos.store import InvalidTransition, StaleFence, Store
 from hivesos.workspace import claim_writes
@@ -202,6 +203,21 @@ class PreflightTests(Base):
         self.assertEqual((out.status, out.reasons, out.lease), ("blocked", reasons, None))
         self.assertEqual((self.claude.started, self.codex.started), ([], []))
         self.assertEqual((self.store.held_count(), self.store.queued_count("r")), (0, 0))
+
+    def test_every_model_or_effort_override_blocks_the_launch_and_is_named_without_its_value(self) -> None:
+        for name in sorted(argv.CLAUDE_IDENTITY):
+            for spelled in (name, name.lower()):
+                with self.subTest(spelled):
+                    self.env[spelled] = SECRET
+                    self.blocked(self.go("a"), f"identity-env:{spelled}")
+                    self.blocked(self.go("b", role="backend-worker"), f"identity-env:{spelled}")  # the parent environment is checked whatever the target
+                    del self.env[spelled]
+        self.assertNotIn(SECRET.encode(), self.database_bytes())
+        self.assertEqual(self.go("a").status, "started")
+
+    def test_a_billing_variable_and_an_override_are_both_named_in_a_fixed_order(self) -> None:
+        self.env.update({"ANTHROPIC_MODEL": SECRET, "OPENAI_API_KEY": SECRET, "CLAUDE_CODE_EFFORT_LEVEL": SECRET})
+        self.blocked(self.go("a"), "billing-env:OPENAI_API_KEY", "identity-env:ANTHROPIC_MODEL", "identity-env:CLAUDE_CODE_EFFORT_LEVEL")
 
     def test_every_billing_variable_blocks_the_launch_and_is_named_without_its_value(self) -> None:
         for name in sorted(argv.CLAUDE_BILLING | argv.CODEX_BILLING):
@@ -1401,6 +1417,59 @@ class CapacityTests(Base):
 
     def test_the_report_without_a_policy_has_no_cap(self) -> None:
         self.assertEqual(self.broker.capacity_report()["claude-code"], {"status": "unknown", "quota": "unknown", "cap": None, "live": 0})
+
+
+class ComputerUseTests(Base):
+    """RT-16 and RT-26 (f) on fakes: Terra launches only where an adapter was verified on this platform, under the lock of its surface."""
+
+    TERRA = "computer-use-worker"
+
+    def with_gate(self, *adapters: VerifiedAdapter, platform: str = "macos") -> None:
+        self.broker = Broker(self.store, {"claude-code": self.claude, "codex": self.codex}, env=self.env, auth=self.auth,
+                             computer_use=ComputerUse(platform, adapters))
+
+    def test_with_nothing_verified_the_role_is_blocked_on_this_platform_and_nothing_takes_its_place(self) -> None:
+        out = self.go("g", role=self.TERRA, resources=("desktop:main",))
+        self.assertEqual((out.status, out.reasons), ("blocked", (f"computer-use:no-verified-adapter:{host_platform()}",)))
+        self.assertEqual((self.codex.started, self.claude.started, self.live()), ([], [], 0))
+        self.assertEqual(self.payloads("broker-launch-blocked")[0]["reasons"], [f"computer-use:no-verified-adapter:{host_platform()}"])  # reported, never silently omitted
+
+    def test_an_adapter_verified_on_another_platform_does_not_count(self) -> None:
+        self.with_gate(VerifiedAdapter("linux", "main", "ev-linux"), platform="macos")
+        out = self.go("g", role=self.TERRA, resources=("desktop:main",))
+        self.assertEqual((out.status, out.reasons), ("blocked", ("computer-use:no-verified-adapter:macos",)))
+
+    def test_a_verified_adapter_and_the_lock_of_its_surface_let_terra_start(self) -> None:
+        self.with_gate(VerifiedAdapter("macos", "main", "ev-mac"))
+        out = self.go("g", role=self.TERRA, resources=claim_surface(self.store, "main"))
+        self.assertEqual((out.status, out.lease.provider, len(self.codex.started)), ("started", "codex", 1))
+
+    def test_without_the_lock_of_a_verified_surface_terra_is_blocked(self) -> None:
+        self.with_gate(VerifiedAdapter("macos", "main", "ev-mac"))
+        self.assertEqual(self.go("g", role=self.TERRA).reasons, ("computer-use:no-surface-lock",))
+        self.assertEqual(self.go("h", role=self.TERRA, resources=("desktop:other",)).reasons, ("computer-use:no-surface-lock",))
+        self.assertEqual(self.codex.started, [])
+
+    def test_two_users_of_one_surface_are_serialized_by_the_store(self) -> None:
+        self.with_gate(VerifiedAdapter("macos", "main", "ev-mac"))
+        scope = claim_surface(self.store, "main")
+        first, second = self.go("a", role=self.TERRA, resources=scope), self.go("b", role=self.TERRA, resources=scope)
+        self.assertEqual((first.status, second.status), ("started", "queued"))
+        self.codex.finish(first.lease.handle)
+        self.broker.pump()
+        self.assertEqual((len(self.codex.started), self.store.lease_for_request(second.request_id).state), (2, "running"))
+
+    def test_other_roles_are_not_held_by_the_gate(self) -> None:
+        self.assertEqual([self.go("a").status, self.go("b", role="backend-worker").status, self.go("c", role="opus-auditor").status], ["started"] * 3)
+
+    def test_a_retry_of_terra_passes_the_same_gate(self) -> None:
+        self.with_gate(VerifiedAdapter("macos", "main", "ev-mac"))
+        scope = claim_surface(self.store, "main")
+        first = self.go("a", role=self.TERRA, resources=scope).lease
+        self.broker.cancel(first.lease_id, "timed-out")
+        self.with_gate(platform="macos")  # the verification is gone
+        out = self.broker.retry(first.lease_id, self.req("a", role=self.TERRA, attempt=2, resources=scope))
+        self.assertEqual((out.status, out.reasons), ("blocked", ("computer-use:no-verified-adapter:macos",)))
 
 
 class WriteScopeTests(Base):

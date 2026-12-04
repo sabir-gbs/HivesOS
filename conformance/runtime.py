@@ -17,6 +17,7 @@ from conformance.runner import Fixture, Impl, Run, variant
 from hivesos.backoff import BackoffPolicy
 from hivesos.broker import Broker, LaunchRequest
 from hivesos.capacity import CapacityPolicy
+from hivesos.computeruse import ComputerUse, VerifiedAdapter, claim_surface, host_platform
 from hivesos.store import StaleFence, Store
 from hivesos.supervisor import Supervisor
 from hivesos.workspace import Integration, WorkspaceError, claim_writes, diff, integrate, materialize, snapshot
@@ -42,8 +43,9 @@ class _World:
     """One root on a store in a scratch directory, a Claude and a Codex fake adapter, and a broker over them."""
 
     def __init__(self, impl: Impl, directory: Path, **broker_kw) -> None:  # type: ignore[no-untyped-def]
-        self.impl, self.clock = impl, _Clock()
-        self.store = impl.Store(directory / "state.db", clock=self.clock)
+        self.impl, self.clock, self.path = impl, _Clock(), directory / "state.db"
+        self.env: dict[str, str] = {"PATH": "p"}  # the parent environment the broker checks at every launch
+        self.store = impl.Store(self.path, clock=self.clock)
         self.store.create_root("r", max_live=12)
         self.claude, self.codex = FakeAdapter(), FakeAdapter("codex")
         self.broker = self.later(**broker_kw)
@@ -51,7 +53,11 @@ class _World:
 
     def later(self, **broker_kw):  # type: ignore[no-untyped-def]
         """A broker over the same store and adapters: the adapter stands for the operating system, so a process outlives the broker that started it."""
-        return self.impl.Broker(self.store, {"claude-code": self.claude, "codex": self.codex}, env={"PATH": "p"}, auth=subscription, **broker_kw)
+        return self.impl.Broker(self.store, {"claude-code": self.claude, "codex": self.codex}, env=self.env, **{"auth": subscription, **broker_kw})
+
+    def database_bytes(self) -> bytes:
+        """Everything the store holds on disk, including its write-ahead log."""
+        return b"".join(Path(str(self.path) + suffix).read_bytes() for suffix in ("", "-wal") if Path(str(self.path) + suffix).exists())
 
     def at(self, minutes: float) -> None:
         self.clock.now = T0 + timedelta(minutes=minutes)
@@ -66,7 +72,8 @@ class _World:
         return self.store.get_lease(lease.lease_id).final_state
 
     def go(self, wp: str, *, role: str = "general-worker", root: str = "r", attempt: int = 1, **kw):  # type: ignore[no-untyped-def]
-        return self.broker.launch(LaunchRequest(root_id=root, work_package=wp, attempt=attempt, invocation_id=f"inv-{wp}", role=role, task="do the work", **kw))
+        kw.setdefault("task", "do the work")
+        return self.broker.launch(LaunchRequest(root_id=root, work_package=wp, attempt=attempt, invocation_id=f"inv-{wp}", role=role, **kw))
 
     def live(self) -> int:
         return len(self.store.live_leases())
@@ -345,9 +352,10 @@ RT06 = Fixture("RT-06", "a dirty tree, overlapping writes and two disjoint patch
 
 def _rt07(impl: Impl, run: Run) -> None:
     # Budgets from the spec table, in minutes: Sol and Astra 45 soft, 30 idle, 120 hard; Terra 60 soft, 45 idle, 180 hard.
-    with _world(impl) as w:
-        roles = (("sol", "backend-worker"), ("astra", "feasibility-analyst"), ("terra", "computer-use-worker"))
-        leases = {name: w.go(name, role=role).lease for name, role in roles}
+    gate = ComputerUse(host_platform(), (VerifiedAdapter(host_platform(), "main", "ev-fake-adapter"),))  # Terra needs a verified adapter and its surface lock
+    with _world(impl, computer_use=gate) as w:
+        roles = (("sol", "backend-worker", ()), ("astra", "feasibility-analyst", ()), ("terra", "computer-use-worker", claim_surface(w.store, "main")))
+        leases = {name: w.go(name, role=role, resources=resources).lease for name, role, resources in roles}
         for minute in range(10, 101, 10):
             w.at(minute)
             w.sup.tick()

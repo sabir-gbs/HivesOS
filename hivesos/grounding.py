@@ -9,8 +9,9 @@ Another agent's output and a hypothesis are not sources either, but they are not
 
 For a fact the verifier looks for the claim's text in the source itself. A name, version, quotation or flag that does not appear in what it cites is
 `needs-evidence`, so a fabricated function name, version or quotation is caught. A flag or an endpoint needs an `ApiReference` that contains it
-(section 7.4); a number needs a reproduced calculation that printed it. A `hypothesis` needs an eval and never counts as grounded. `unknown` is a valid
-and required output.
+(section 7.4); a number needs a reproduced calculation that printed it; a date is found in its source the way a version is. A `hypothesis` needs an eval and
+never counts as grounded. `unknown` is a valid and required output. An `opinion` is a statement of the author's own view (a sentence, kind `statement`): it
+needs no source, is never `grounded` and is not a defect (runtime eval RT-14). A `statement` is never a fact.
 
 Known limits (shortcuts), each with its upgrade path:
 - The check is textual. It proves the claim's text is in the cited source, not that the source means what the claim says. A statement of behavior in
@@ -18,6 +19,8 @@ Known limits (shortcuts), each with its upgrade path:
 - The caller supplies the sources (the bytes read, the command outputs, the references, the calculations, the user's text). This module does not read,
   run or fetch anything.
 - A number is matched as the exact text the calculation printed. The exact decimal comparison for a deliverable's figures is `hivesos/figures.py`.
+- A claim labeled opinion is not checked. Whether a sentence is really an opinion, with no checkable fact folded into it, is the verifier agent's reading.
+  Upgrade: the verifier agent records its reading of each opinion as evidence.
 """
 from __future__ import annotations
 
@@ -33,8 +36,8 @@ from hivesos.workspace import SHA256
 SOURCE_KINDS = ("file", "command", "api-reference", "calculation", "user-quote")
 GUESS_KINDS = ("memory", "training", "default", "self-description")
 OTHER_KINDS = ("other-agent", "hypothesis")
-KINDS = ("identifier", "path", "flag", "endpoint", "version", "model-id", "number", "quotation", "command")
-LABELS = ("fact", "hypothesis", "unknown")
+KINDS = ("identifier", "path", "flag", "endpoint", "version", "model-id", "number", "quotation", "command", "date", "statement")  # a statement is a sentence of the deliverable
+LABELS = ("fact", "hypothesis", "unknown", "opinion")
 NEEDS_REFERENCE = ("flag", "endpoint")
 KEYS = {"claim_id", "text", "kind", "label", "basis", "eval_id"}
 
@@ -53,7 +56,7 @@ class Sources:
 class Grounding:
     ok: bool
     problems: tuple[str, ...]  # sorted, once each
-    verdicts: tuple[tuple[str, str], ...]  # (claim id, grounded, needs-evidence, hypothesis or unknown), sorted by id
+    verdicts: tuple[tuple[str, str], ...]  # (claim id, grounded, needs-evidence, hypothesis, unknown or opinion), sorted by id
     violations: tuple[str, ...]  # claim ids whose basis is a recorded guess, sorted
 
 
@@ -82,6 +85,9 @@ def contains(kind: str, text: str, body: bytes) -> bool:
 def _fact(row: Mapping[str, Any], sources: Sources, problems: set[str]) -> str:
     """The verdict for a claim labeled fact. Adds the reasons to `problems`."""
     cid, text, kind = row["claim_id"], row["text"], row["kind"]
+    if kind == "statement":
+        problems.add(f"statement-as-fact:{cid}")
+        return "needs-evidence"
     if not row["basis"]:
         problems.add(f"no-basis:{cid}")
         return "needs-evidence"
@@ -158,7 +164,11 @@ def check_claims(claims: Sequence[Mapping[str, Any]], sources: Sources) -> Groun
             continue
         if label != "hypothesis" and row["eval_id"] is not None:
             problems.add(f"eval-on-non-hypothesis:{cid}")
-        if label == "unknown":
+        if label == "opinion":
+            if row["kind"] != "statement":
+                problems.add(f"opinion-not-statement:{cid}")
+            verdicts[cid] = "opinion"
+        elif label == "unknown":
             verdicts[cid] = "unknown"
         elif label == "hypothesis":
             if row["eval_id"] is None:

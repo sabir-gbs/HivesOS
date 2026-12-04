@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The conformance runner: a fixture passes only when its scenario holds on the real code and fails on every planted fault."""
+import contextlib
+import io
 import re
 import subprocess
 import sys
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from conformance import EVAL_IDS, Fixture, Run, execute, fixtures, variant
-from conformance.runner import _play
+from conformance.__main__ import main as conformance_main
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -61,12 +64,21 @@ class ExecuteTests(unittest.TestCase):
         self.assertEqual(got.status, "FAIL")
         self.assertEqual(got.problems[0], "real: error: RuntimeError: boom")
 
-    def test_a_crash_on_a_planted_fault_counts_as_catching_it(self) -> None:
+    def test_a_planted_fault_that_only_crashes_the_scenario_is_not_caught(self) -> None:
         def raises(x):  # type: ignore[no-untyped-def]
             raise ValueError("nope")
 
         got = execute(fixture(sabotage={"raises": variant(REAL, double=raises)}))
-        self.assertEqual((got.status, got.controls), ("FAKE_PASS", ("raises",)))
+        self.assertEqual((got.status, got.controls, got.problems), ("FAIL", (), ("control-crashed: raises",)))
+
+    def test_a_planted_fault_that_fails_a_check_and_then_crashes_is_caught(self) -> None:
+        def scenario_then_crash(impl, run):  # type: ignore[no-untyped-def]
+            run.expect("three doubled is six", impl.double(3), 6)
+            if impl.double(3) != 6:
+                raise RuntimeError("after the check")
+
+        got = execute(fixture(scenario=scenario_then_crash))
+        self.assertEqual((got.status, got.controls), ("FAKE_PASS", ("adds instead",)))
 
     def test_every_control_is_tried_and_listed_sorted(self) -> None:
         got = execute(fixture(sabotage={"b": variant(REAL, double=lambda x: x + 2), "a": variant(REAL, double=lambda x: x - 1)}))
@@ -107,14 +119,6 @@ class RegistryTests(unittest.TestCase):
                 self.assertGreaterEqual(len(got.controls), 1)
                 self.assertGreaterEqual(got.checks, 5)
 
-    def test_every_planted_fault_is_caught_by_a_failed_check_and_not_only_by_a_crash(self) -> None:
-        for eval_id, fix in fixtures().items():
-            for name, bad in fix.sabotage.items():
-                with self.subTest(f"{eval_id}: {name}"):
-                    failures = _play(fix, bad).failures
-                    self.assertTrue(failures)
-                    self.assertFalse(all(f.startswith("error:") for f in failures), failures[0])
-
 
 class CommandTests(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess:  # type: ignore[type-arg]
@@ -132,13 +136,11 @@ class CommandTests(unittest.TestCase):
         self.assertIn("unknown eval: RT-99", got.stderr)
 
     def test_an_eval_with_no_fixture_is_not_run(self) -> None:
-        known = fixtures()
-        missing = next(e for e in EVAL_IDS if e not in known) if len(known) < len(EVAL_IDS) else None
-        if missing is None:
-            self.skipTest("every eval has a fixture")
-        got = self.run_cli(missing)
-        self.assertEqual((got.returncode, got.stdout.splitlines()[0]), (0, f"{missing} NOT_RUN"))
-        self.assertEqual(self.run_cli(missing, "--require-all").returncode, 1)
+        with mock.patch("conformance.__main__.fixtures", lambda: {}), contextlib.redirect_stdout(io.StringIO()) as out:
+            plain = conformance_main(["RT-01"])
+            required = conformance_main(["RT-01", "--require-all"])
+        self.assertEqual((plain, required, out.getvalue().splitlines()[0]), (0, 1, "RT-01 NOT_RUN"))
+
 
 
 if __name__ == "__main__":

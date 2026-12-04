@@ -62,6 +62,7 @@ from hivesos.auth import AuthReading, is_reason
 from hivesos.backoff import BackoffExhausted, BackoffPolicy, NoTimeToWait, retry_delay
 from hivesos.budget import LaunchBlocked, effective_budget
 from hivesos.capacity import CapacityPolicy, is_work_role
+from hivesos.computeruse import ComputerUse, host_platform
 from hivesos.proctree import Termination
 from hivesos.registry import load_roles
 from hivesos.store import HARD_CEILING, ID_RE, PROVIDER_SCOPE, InvalidTransition, Lease, StaleFence, Store, UnknownLease
@@ -166,8 +167,9 @@ class Broker:
     """env is the live mapping the broker checks at every launch, normally os.environ. It is never copied or logged."""
 
     def __init__(self, store: Store, adapters: Mapping[str, Adapter], *, env: Mapping[str, str], auth: Callable[[str], AuthReading],
-                 backoff: BackoffPolicy | None = None, capacity: CapacityPolicy | None = None) -> None:
+                 backoff: BackoffPolicy | None = None, capacity: CapacityPolicy | None = None, computer_use: ComputerUse | None = None) -> None:
         self._store, self._adapters, self._env, self._auth, self._backoff, self._capacity = store, dict(adapters), env, auth, backoff, capacity
+        self._computer_use = computer_use if computer_use is not None else ComputerUse(host_platform(), ())  # nothing verified: Terra stays blocked
         self._provider_status: dict[str, str] = {provider: "unknown" for provider in self._adapters}  # a quota is unknown until something says otherwise
         self._pending: dict[int, LaunchRequest] = {}  # request id -> request, held until its process starts
         self._resumes: dict[int, str] = {}  # request id -> the session to resume instead of starting a new one
@@ -215,6 +217,7 @@ class Broker:
 
     def _blockers(self, request: LaunchRequest, provider: str) -> list[str]:
         found = [f"billing-env:{name}" for name in argv.billing_hazards(self._env)]
+        found += [f"identity-env:{name}" for name in argv.identity_overrides(self._env)]  # a model or effort override: stripped from the child, but named (RT-27)
         found += self._auth_blockers(provider)
         found += [f"secret-in-task:{d}" for d in redact.find_secrets(request.task, self._env)]
         if request.permission_mode is not None and (not isinstance(request.permission_mode, str)
@@ -228,6 +231,7 @@ class Broker:
             found.append(f"no-adapter:{provider}")
         if self._provider_status.get(provider) == "unavailable":
             found.append(f"provider-unavailable:{provider}")
+        found += self._computer_use.blockers(request.role, request.resources)
         return found + self._headroom_blockers(request)
 
     def _headroom_blockers(self, request: LaunchRequest) -> list[str]:

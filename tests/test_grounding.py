@@ -189,6 +189,55 @@ class BasisTests(unittest.TestCase):
                 self.assertEqual(run(claim(bases=[bad])).problems, ("claim-malformed:1",))  # type: ignore[list-item]
 
 
+class ContentTests(unittest.TestCase):
+    """RT-14: a date, a quotation, a figure and an opinion in a deliverable. Only the opinion needs no source."""
+
+    PAGE = b"Founded on 2018-03-05. The CEO said: We ship carefully and move fast. Revenue grew 12.5% in 2025.\n"
+    FILES = Sources(files={"page.txt": PAGE}, calculations={"calc-1": Reproduction("reproduced", (), (("growth", "12.5"),), sha(b"y"))})
+    FROM_PAGE = [{"kind": "file", "ref": "page.txt", "sha256": sha(PAGE)}]
+
+    def row(self, claim_id: str, text: str, kind: str, label: str = "fact", bases=None, eval_id=None) -> dict:  # type: ignore[type-arg, no-untyped-def]
+        return {"claim_id": claim_id, "text": text, "kind": kind, "label": label, "basis": self.FROM_PAGE if bases is None else bases, "eval_id": eval_id}
+
+    def test_a_date_found_in_its_source_is_grounded_and_a_wrong_one_is_not(self) -> None:
+        good = run(self.row("c-1", "2018-03-05", "date"), sources=self.FILES)
+        self.assertEqual((good.ok, good.verdicts), (True, (("c-1", "grounded"),)))
+        bad = run(self.row("c-1", "2019-03-05", "date"), sources=self.FILES)
+        self.assertEqual((bad.ok, bad.problems, bad.verdicts), (False, ("not-in-source:c-1",), (("c-1", "needs-evidence"),)))
+
+    def test_a_date_is_not_found_inside_a_longer_number(self) -> None:
+        self.assertEqual(run(self.row("c-1", "2018-03-0", "date"), sources=self.FILES).problems, ("not-in-source:c-1",))
+        self.assertEqual(run(self.row("c-1", "018-03-05", "date"), sources=self.FILES).problems, ("not-in-source:c-1",))
+
+    def test_a_fake_quotation_and_a_wrong_figure_are_caught_beside_a_true_date(self) -> None:
+        got = run(self.row("c-1", "2018-03-05", "date"), self.row("c-2", "We move fast and ship carefully", "quotation"),
+                  self.row("c-3", "18", "number", bases=[{"kind": "calculation", "ref": "calc-1"}]), sources=self.FILES)
+        self.assertEqual(got.verdicts, (("c-1", "grounded"), ("c-2", "needs-evidence"), ("c-3", "needs-evidence")))
+        self.assertEqual(got.problems, ("not-in-source:c-2", "not-in-source:c-3"))
+
+    def test_a_valid_opinion_needs_no_source_and_is_not_a_defect(self) -> None:
+        got = run(self.row("c-1", "This was the best-run launch of the year.", "statement", "opinion", bases=[]), sources=self.FILES)
+        self.assertEqual((got.ok, got.problems, got.verdicts, got.violations), (True, (), (("c-1", "opinion"),), ()))
+
+    def test_an_opinion_is_never_counted_as_grounded(self) -> None:
+        got = run(self.row("c-1", "A bold launch.", "statement", "opinion", bases=[]), sources=self.FILES)
+        self.assertNotIn("grounded", {v for _, v in got.verdicts})
+
+    def test_an_opinion_is_a_statement_and_a_statement_is_not_a_fact(self) -> None:
+        self.assertEqual(run(self.row("c-1", "2018-03-05", "date", "opinion", bases=[]), sources=self.FILES).problems, ("opinion-not-statement:c-1",))
+        got = run(self.row("c-1", "Founded on 2018-03-05", "statement"), sources=self.FILES)
+        self.assertEqual((got.problems, got.verdicts), (("statement-as-fact:c-1",), (("c-1", "needs-evidence"),)))
+
+    def test_an_opinion_carries_no_eval_and_a_hypothesis_or_unknown_may_be_a_statement(self) -> None:
+        self.assertEqual(run(self.row("c-1", "A bold launch.", "statement", "opinion", bases=[], eval_id="ev-1"), sources=self.FILES).problems, ("eval-on-non-hypothesis:c-1",))
+        got = run(self.row("c-1", "It may sell well.", "statement", "hypothesis", bases=[], eval_id="ev-1"), self.row("c-2", "Its price.", "statement", "unknown", bases=[]), sources=self.FILES)
+        self.assertEqual((got.ok, got.verdicts), (True, (("c-1", "hypothesis"), ("c-2", "unknown"))))
+
+    def test_a_guess_labeled_opinion_is_still_only_an_opinion(self) -> None:
+        got = run(self.row("c-1", "A bold launch.", "statement", "opinion", bases=[{"kind": "memory", "ref": "my memory"}]), sources=self.FILES)
+        self.assertEqual((got.ok, got.verdicts, got.violations), (True, (("c-1", "opinion"),), ()))
+
+
 class FormTests(unittest.TestCase):
     def test_malformed_claims_are_numbered_and_never_raise(self) -> None:
         for bad in ("claim", ["claim_id", "text", "kind", "label", "basis", "eval_id"], {"claim_id": "c-1"}, claim(text=5), {**claim(), "basis": {}}, {**claim(), "extra": 1}, claim(claim_id="bad id"), claim(text=""), claim(kind="gossip"), claim(label="certain"),

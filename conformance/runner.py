@@ -3,7 +3,7 @@
 
 A scenario takes `impl`, a namespace holding the functions under test, and a `Run` to record what it checks. The eval is `FAKE_PASS` only when
 the scenario passes against the real code, checks at least one thing, and fails against every sabotaged variant. A fixture that no planted fault can
-fail proves nothing, so a missing negative control is a failure. `FAKE_PASS` means passed on fakes. It is never a live pass (HIVESOS.md section 13).
+fail proves nothing, so a missing negative control is a failure, and so is a planted fault that only crashes the scenario. `FAKE_PASS` means passed on fakes. It is never a live pass (HIVESOS.md section 13).
 """
 from __future__ import annotations
 
@@ -72,8 +72,11 @@ def execute(fixture: Fixture) -> Result:
         problems.append("no-negative-control")
     caught = []
     for name, bad in sorted(fixture.sabotage.items()):
-        if _play(fixture, bad).failures:
-            caught.append(name)
-        else:
+        failures = _play(fixture, bad).failures
+        if not failures:
             problems.append(f"control-not-detected: {name}")
+        elif all(f.startswith("error:") for f in failures):  # a typo in a planted fault crashes the scenario too, and proves nothing
+            problems.append(f"control-crashed: {name}")
+        else:
+            caught.append(name)
     return Result(fixture.eval_id, "FAIL" if problems else "FAKE_PASS", len(real.checks), tuple(caught), tuple(problems))
