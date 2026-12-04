@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Fixtures for the launch, supervision and recovery evals on fake adapters: RT-04, RT-05, RT-07 and RT-08."""
+"""Fixtures for the launch, workspace, supervision, recovery and capacity evals on fake adapters: RT-04 to RT-08, RT-18 and RT-19."""
 from __future__ import annotations
 
 import contextlib
+import os
+import shutil
 import tempfile
 import types
 from datetime import datetime, timedelta, timezone
+from fractions import Fraction
 from pathlib import Path
 from typing import Iterator
 from unittest import mock
@@ -13,8 +16,10 @@ from unittest import mock
 from conformance.runner import Fixture, Impl, Run, variant
 from hivesos.backoff import BackoffPolicy
 from hivesos.broker import Broker, LaunchRequest
-from hivesos.store import Store
+from hivesos.capacity import CapacityPolicy
+from hivesos.store import StaleFence, Store
 from hivesos.supervisor import Supervisor
+from hivesos.workspace import Integration, WorkspaceError, claim_writes, diff, integrate, materialize, snapshot
 from tests.fakes import FakeAdapter, subscription
 
 T0 = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
@@ -215,6 +220,126 @@ RT05 = Fixture("RT-05", "parents saturated and waiting on children, and a reques
 })
 
 
+# ---- RT-06: a dirty tree, overlapping writes and disjoint patches -------------------------------
+
+_FILES = {"a.txt": b"alpha\n", "b.txt": b"bravo\n", "src/c.txt": b"charlie\n", "src/d.txt": b"delta\n"}
+
+
+def _put(root: Path, files: dict[str, bytes]) -> None:
+    for name, data in files.items():
+        path = root.joinpath(*name.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+def _read(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def _refusal(call):  # type: ignore[no-untyped-def]
+    try:
+        call()
+    except WorkspaceError as err:
+        return err.reason, err.items
+    return None
+
+
+class _Tree:
+    """A target working tree with a known base, and workers that edit their own copy of it."""
+
+    def __init__(self, impl: Impl, root: Path, extra: dict[str, bytes] | None = None) -> None:
+        self.impl, self.root = impl, root
+        self.target, self.scratch = root / "target", root / "scratch"
+        self.target.mkdir()
+        _put(self.target, {**_FILES, **(extra or {})})
+        self.base = impl.snapshot(self.target)
+
+    def worker(self, name: str, edits: dict[str, bytes], scope: list[str]):  # type: ignore[no-untyped-def]
+        copy = self.root / f"worker-{name}"
+        self.impl.materialize(self.base, self.target, copy)
+        _put(copy, edits)
+        return self.impl.diff(self.base, copy, scope=scope)
+
+    def merge(self, patches, checks=lambda candidate: []):  # type: ignore[no-untyped-def]
+        shutil.rmtree(self.scratch, ignore_errors=True)
+        return self.impl.integrate(self.target, self.base, patches, scratch=self.scratch, checks=checks)
+
+
+def _rt06(impl: Impl, run: Run) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = _Tree(impl, Path(tmp))
+        clean = tree.worker("clean", {"a.txt": b"ALPHA\n"}, ["a.txt"])
+        dirty = tree.worker("dirty", {"b.txt": b"BRAVO\n"}, ["b.txt"])
+        (tree.target / "b.txt").write_bytes(b"user edit, not committed\n")  # the user edits after the workers started
+        before = _read(tree.target)
+        run.expect("a patch that touches a user's edited file stops the merge", _refusal(lambda: tree.merge([clean, dirty])), ("conflict", ("dirty:b.txt",)))
+        run.expect("nothing was written, not even the clean patch", _read(tree.target), before)
+        seen: list[dict[str, bytes]] = []
+        tree.merge([clean], checks=lambda candidate: seen.append(_read(candidate)) or [])
+        now = _read(tree.target)
+        run.expect("a dirty file no patch touches is kept byte for byte", (now["b.txt"], now["a.txt"]), (b"user edit, not committed\n", b"ALPHA\n"))
+        run.expect("the regression suite ran on what is really on disk", seen[0]["b.txt"] if seen else None, b"user edit, not committed\n")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = _Tree(impl, Path(tmp))
+        one = tree.worker("one", {"src/c.txt": b"CHARLIE one\n"}, ["src/c.txt"])
+        two = tree.worker("two", {"src/c.txt": b"CHARLIE two\n"}, ["src/c.txt"])
+        run.expect("two patches that write the same file are stopped", _refusal(lambda: tree.merge([one, two])), ("conflict", ("overlap:src/c.txt",)))
+        run.expect("the target is untouched", _read(tree.target), _FILES)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = _Tree(impl, Path(tmp))
+        one = tree.worker("one", {"a.txt": b"ALPHA\n"}, ["a.txt"])
+        two = tree.worker("two", {"src/d.txt": b"DELTA\n", "src/new.txt": b"n\n"}, ["src/d.txt", "src/new.txt"])
+        seen = []
+        result = tree.merge([one, two], checks=lambda candidate: seen.append(_read(candidate)) or [])
+        merged = {**_FILES, "a.txt": b"ALPHA\n", "src/d.txt": b"DELTA\n", "src/new.txt": b"n\n"}
+        run.expect("disjoint patches merge and the target holds both", _read(tree.target), merged)
+        run.expect("the regression checks ran once, on the merged candidate, before the target changed", seen, [merged])
+        run.expect("the result lists every file written, sorted", result.applied, ("a.txt", "src/d.txt", "src/new.txt"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = _Tree(impl, Path(tmp))
+        one = tree.worker("one", {"a.txt": b"ALPHA\n"}, ["a.txt"])
+        run.expect("a failing check on the merged candidate stops the merge", _refusal(lambda: tree.merge([one], checks=lambda candidate: ["test_alpha"])), ("checks-failed", ("test_alpha",)))
+        run.expect("the target is left as it was", _read(tree.target), _FILES)
+
+    with _world(impl) as w:
+        first = w.go("w1", resources=impl.claim_writes(w.store, ["a.txt"]))
+        second = w.go("w2", resources=impl.claim_writes(w.store, ["a.txt"]))
+        other = w.go("w3", resources=impl.claim_writes(w.store, ["b.txt"]))
+        run.expect("two writers of one file are serialized and a writer of another file is not", (first.status, second.status, other.status), ("started", "queued", "started"))
+        w.claude.finish(first.lease.handle)
+        w.broker.pump()
+        run.expect("the second writer starts only when the first has ended", w.state(second), "running")
+
+
+def _naive_integrate(target, base, patches, *, scratch, checks, protected=()):  # type: ignore[no-untyped-def]
+    """Writes every patch straight into the tree, last writer wins, with no check."""
+    for patch in patches:
+        for name, change in patch.changes.items():
+            path = Path(target).joinpath(*name.split("/"))
+            if change.content is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(change.content)
+    return Integration(tuple(sorted(n for p in patches for n in p.changes)), "")
+
+
+def _unserialized(store, paths):  # type: ignore[no-untyped-def]
+    from hivesos.workspace import write_scopes
+    return write_scopes(paths)  # the scopes, but no limit of one
+
+
+_WORKSPACE = types.SimpleNamespace(Store=Store, Broker=Broker, snapshot=snapshot, materialize=materialize, diff=diff, integrate=integrate, claim_writes=claim_writes)
+RT06 = Fixture("RT-06", "a dirty tree, overlapping writes and two disjoint patches", _rt06, _WORKSPACE, {
+    "patches are written straight into the tree": variant(_WORKSPACE, integrate=_naive_integrate),
+    "the regression checks are skipped": variant(_WORKSPACE, integrate=lambda target, base, patches, *, scratch, checks, protected=(): integrate(target, base, patches, scratch=scratch, checks=lambda candidate: [], protected=protected)),
+    "writers of one file are not serialized": variant(_WORKSPACE, claim_writes=_unserialized),
+})
+
+
 # ---- RT-07: a silent healthy run is inspected, not ended; a reported failure is reconciled ------
 
 
@@ -352,4 +477,148 @@ RT08 = Fixture("RT-08", "a rate limit, a hard budget, a crash and a session resu
     "a crashed launch is never reconciled": variant(_RESILIENCE, Broker=_NoRecover),
 })
 
-FIXTURES = (RT04, RT05, RT07, RT08)
+# ---- RT-18: crash recovery of two work packages and a migration that fails half way -------------
+
+
+def _raised(call) -> str | None:  # type: ignore[no-untyped-def]
+    try:
+        call()
+    except Exception as err:
+        return type(err).__name__
+    return None
+
+
+def _rt18(impl: Impl, run: Run) -> None:
+    with _world(impl) as w:
+        a, b = w.go("a").lease, w.go("b", role="backend-worker").lease
+        w.codex.procs[b.handle].alive = False  # the broker dies, and b's process dies with it
+        successor = w.later()
+        outcomes = {r.lease_id: r.outcome for r in successor.recover()}
+        run.expect("the live package is adopted and the dead one is found gone", outcomes, {a.lease_id: "adopted", b.lease_id: "gone"})
+        run.expect("the dead package's slot is released as failed, the live one is running", (w.final(b), w.store.get_lease(a.lease_id).state, w.store.held_count("r")), ("failed", "running", 1))
+        run.expect("adopting issued a newer fencing token", w.store.get_lease(a.lease_id).fencing_token > a.fencing_token, True)
+        run.expect("the old holder's token is refused", _raised(lambda: w.store.assert_current(a.lease_id, a.fencing_token)), "StaleFence")
+        run.expect("the old broker cannot end what it no longer holds", (_raised(lambda: w.broker.cancel(a.lease_id)), w.claude.cancelled), ("StaleFence", []))
+        again = successor.launch(LaunchRequest(root_id="r", work_package="a", attempt=2, invocation_id="inv-a-2", role="general-worker", task="again"))
+        run.expect("a duplicate launch of the adopted package is rejected and starts nothing", (again.status, again.reasons, len(w.claude.started)), ("denied", ("duplicate-work-package",), 1))
+        w.claude.finish(a.handle)
+        [done] = successor.pump()
+        run.expect("the adopted run ends normally under its new owner", (done.lease_id, done.final_state, w.store.held_count("r")), (a.lease_id, "completed", 0))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = _Tree(impl, Path(tmp), {".hives/config.json": b"existing hives state\n"})  # something that was already there
+        patch = tree.worker("migration", {"a.txt": b"ALPHA\n", "deep/er/new.txt": b"n\n", "src/d.txt": b"DELTA\n"}, ["a.txt", "deep/er/new.txt", "src/d.txt"])
+        (tree.target / "b.txt").write_bytes(b"user edit, not committed\n")
+        before = _read(tree.target)
+        real, calls = os.replace, []
+
+        def flaky(src, dst):  # type: ignore[no-untyped-def]
+            calls.append(dst)
+            if len(calls) == 3:
+                raise OSError("disk full")
+            return real(src, dst)
+
+        with mock.patch("hivesos.workspace.os.replace", flaky):
+            refusal = _refusal(lambda: tree.merge([patch]))
+        run.expect("a migration that fails on its third write is refused", (refusal, len(calls)), (("apply-failed", ()), 3))
+        run.expect("every file is back as it was, including the existing state and the user's edit", _read(tree.target), before)
+        run.expect("no new folder and no temporary file is left behind", (sorted(p.name for p in tree.target.iterdir()), (tree.target / "deep").exists()), (sorted([".hives", "a.txt", "b.txt", "src"]), False))
+
+
+def _apply_without_undo(root, final):  # type: ignore[no-untyped-def]
+    try:
+        for name, data in sorted(final.items()):
+            path = Path(root).joinpath(*name.split("/"))
+            if data is None:
+                path.unlink()
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fresh = path.with_name(path.name + ".tmp")
+            fresh.write_bytes(data)
+            os.replace(fresh, path)
+    except OSError as exc:
+        raise WorkspaceError("apply-failed") from exc
+
+
+def _integrate_without_undo(target, base, patches, *, scratch, checks, protected=()):  # type: ignore[no-untyped-def]
+    with mock.patch("hivesos.workspace._apply", _apply_without_undo):
+        return integrate(target, base, patches, scratch=scratch, checks=checks, protected=protected)
+
+
+class _Unfenced(Store):
+    def assert_current(self, lease_id, token):  # type: ignore[no-untyped-def]
+        return None
+
+
+_RECOVERY = types.SimpleNamespace(Store=Store, Broker=Broker, snapshot=snapshot, materialize=materialize, diff=diff, integrate=integrate)
+RT18 = Fixture("RT-18", "a crash during two work packages and a migration that fails half way", _rt18, _RECOVERY, {
+    "a crashed launch is never reconciled": variant(_RECOVERY, Broker=_NoRecover),
+    "a stale fencing token is accepted": variant(_RECOVERY, Store=_Unfenced),
+    "a duplicate launch is accepted": variant(_RECOVERY, Store=_NoDedupe),
+    "a failed migration is not rolled back": variant(_RECOVERY, integrate=_integrate_without_undo),
+})
+
+
+# ---- RT-19: an unknown quota and an unavailable provider ----------------------------------------
+
+
+def _rt19(impl: Impl, run: Run) -> None:
+    with _world(impl, capacity=impl.CapacityPolicy(unknown_quota_cap=2, audit_headroom=0)) as w:
+        first, second, third = (w.go(f"w{i}") for i in range(3))
+        run.expect("with the quota unknown a provider is capped and the rest queue", (first.status, second.status, third.status, len(w.claude.started)), ("started", "started", "queued", 2))
+        run.expect("another provider has its own cap", w.go("c0", role="backend-worker").status, "started")
+        w.claude.finish(first.lease.handle)
+        w.broker.pump()
+        run.expect("a freed slot starts what queued", (len(w.claude.started), w.store.held_count("r")), (3, 3))
+        report = w.broker.capacity_report()
+        run.expect("the report states the quota as unknown, never a number", (report["claude-code"]["quota"], report["codex"]["quota"], report["claude-code"]["cap"]), ("unknown", "unknown", 2))
+
+    with _world(impl, capacity=impl.CapacityPolicy(unknown_quota_cap=2, audit_headroom=0)) as w:
+        w.broker.set_provider_status("codex", "unavailable", "cli-missing")
+        out = w.go("a", role="sol-auditor")
+        run.expect("a provider that is unavailable takes no launch", (out.status, out.reasons, len(w.codex.started)), ("blocked", ("provider-unavailable:codex",), 0))
+        run.expect("the block is reported, not silently omitted", [e["reasons"] for e in w.payloads("broker-launch-blocked")], [["provider-unavailable:codex"]])
+        work = w.go("w")
+        run.expect("a work launch is blocked while an audit provider is unavailable", (work.status, work.reasons), ("blocked", ("audit-headroom:provider-unavailable:codex",)))
+        run.expect("an audit role is not held back and nothing is routed to another provider", (w.go("o", role="opus-auditor").status, len(w.claude.started), len(w.codex.started)), ("started", 1, 0))
+
+    with _world(impl, capacity=impl.CapacityPolicy(unknown_quota_cap=6, audit_headroom=Fraction(60))) as w:
+        w.store.create_root("d", max_live=4, deadline=T0 + 100 * MIN)  # a general worker's hard budget is 30 minutes
+        run.expect("100 left, 30 for the worker: 70 stay for audit", w.go("a", root="d").status, "started")
+        w.clock.now = T0 + 10 * MIN
+        run.expect("exactly the headroom is allowed", w.go("b", root="d").status, "started")
+        w.clock.now = T0 + 11 * MIN
+        late = w.go("c", root="d")
+        run.expect("inadequate audit headroom blocks a further worker launch", (late.status, late.reasons), ("blocked", ("audit-headroom:no-time",)))
+        run.expect("audit and verification still run", w.go("d", root="d", role="opus-auditor").status, "started")
+
+
+class _NoPolicy(Broker):
+    def __init__(self, *args, capacity=None, **kwargs):  # type: ignore[no-untyped-def]
+        super().__init__(*args, capacity=None, **kwargs)
+
+
+class _NoHeadroom(Broker):
+    def _headroom_blockers(self, request):  # type: ignore[no-untyped-def]
+        return []
+
+
+class _StillLaunches(Broker):
+    def _blockers(self, request, provider):  # type: ignore[no-untyped-def]
+        return [r for r in super()._blockers(request, provider) if not r.startswith("provider-unavailable")]
+
+
+class _InventedQuota(Broker):
+    def capacity_report(self):  # type: ignore[no-untyped-def]
+        return {name: {**row, "quota": 100} for name, row in super().capacity_report().items()}
+
+
+_CAPACITY = types.SimpleNamespace(Store=Store, Broker=Broker, CapacityPolicy=CapacityPolicy)
+RT19 = Fixture("RT-19", "an unknown quota, an unavailable provider and too little audit headroom", _rt19, _CAPACITY, {
+    "the unknown-quota cap is not applied": variant(_CAPACITY, Broker=_NoPolicy),
+    "audit headroom is not kept": variant(_CAPACITY, Broker=_NoHeadroom),
+    "an unavailable provider still takes launches": variant(_CAPACITY, Broker=_StillLaunches),
+    "a quota is made up": variant(_CAPACITY, Broker=_InventedQuota),
+})
+
+FIXTURES = (RT04, RT05, RT06, RT07, RT08, RT18, RT19)
