@@ -3,8 +3,10 @@
 
 A request goes through four gates, in this order:
 1. Preflight. A request is blocked, before anything is stored or started, when the environment holds an API credential
-   or routing variable, when the task carries a secret, when it asks to bypass approvals, when it declares an external
-   side effect, or when its provider has no adapter. A block names what was found and never a value (section 4.2).
+   or routing variable, when the provider's auth reading has a blocker or cannot be read, when the task carries a secret,
+   when it asks to bypass approvals, when it declares an external side effect, or when its provider has no adapter.
+   A block names what was found and never a value (section 4.2). The auth reading comes from the `auth` callable the
+   caller supplies (hivesos.auth builds one per provider) and is asked for at every launch, so a cache belongs in the caller.
 2. The store. It grants, queues or denies the request atomically under the caps, the depth limit and the idempotency key.
 3. The adapter. A process is started only for a granted lease, and its handle is recorded in the store at once.
 4. Release. A slot is freed only after the adapter confirms that the whole process tree ended (section 5).
@@ -29,9 +31,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from functools import cache
-from typing import Literal, Mapping, Protocol
+from typing import Callable, Literal, Mapping, Protocol
 
 from hivesos import argv, redact
+from hivesos.auth import AuthReading, is_reason
 from hivesos.proctree import Termination
 from hivesos.registry import load_roles
 from hivesos.store import ID_RE, PROVIDER_SCOPE, Lease, StaleFence, Store
@@ -102,8 +105,8 @@ def _providers() -> dict[str, str]:
 class Broker:
     """env is the live mapping the broker checks at every launch, normally os.environ. It is never copied or logged."""
 
-    def __init__(self, store: Store, adapters: Mapping[str, Adapter], *, env: Mapping[str, str]) -> None:
-        self._store, self._adapters, self._env = store, dict(adapters), env
+    def __init__(self, store: Store, adapters: Mapping[str, Adapter], *, env: Mapping[str, str], auth: Callable[[str], AuthReading]) -> None:
+        self._store, self._adapters, self._env, self._auth = store, dict(adapters), env, auth
         self._pending: dict[int, LaunchRequest] = {}  # request id -> request, held until its process starts
         self._runs: dict[int, _Run] = {}  # lease id -> what this broker needs to act on the lease
         self._refusals: dict[int, str] = {}
@@ -140,6 +143,7 @@ class Broker:
 
     def _blockers(self, request: LaunchRequest, provider: str) -> list[str]:
         found = [f"billing-env:{name}" for name in argv.billing_hazards(self._env)]
+        found += self._auth_blockers(provider)
         found += [f"secret-in-task:{d}" for d in redact.find_secrets(request.task, self._env)]
         if request.permission_mode is not None and (not isinstance(request.permission_mode, str)
                                                     or request.permission_mode not in argv.CLAUDE_PERMISSION_MODES):
@@ -151,6 +155,17 @@ class Broker:
         if provider not in self._adapters:
             found.append(f"no-adapter:{provider}")
         return found
+
+    def _auth_blockers(self, provider: str) -> list[str]:
+        """The reasons the provider's login is not the owner's subscription. Whatever cannot be read, or is not a reason `hivesos.auth` can produce, reads as unreadable."""
+        unreadable = f"auth-mode:{provider}:unreadable"
+        try:
+            reading = self._auth(provider)
+        except Exception:  # a reader that fails is an unknown mode, and unknown means blocked
+            return [unreadable]
+        if not isinstance(reading, AuthReading) or reading.provider != provider:
+            return [unreadable]
+        return [r if is_reason(provider, r) else unreadable for r in reading.blockers]
 
     @staticmethod
     def _status(lease: Lease) -> Literal["started", "start-refused", "start-unknown", "ended"]:

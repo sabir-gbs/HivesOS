@@ -27,13 +27,21 @@ CODEX_EFFORT = re.compile(r"^[a-z][a-z0-9_-]*$")
 MIN_CONCURRENCY_CLIENT = (2, 1, 217)
 
 # Credentials and routing that would bill an API account or send traffic elsewhere. Matched case-insensitively
-# because Windows environment names are case-insensitive.
-CLAUDE_BILLING = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_BASE_URL",
-                            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"})
-CODEX_BILLING = frozenset({"OPENAI_API_KEY", "CODEX_API_KEY"})
+# because Windows environment names are case-insensitive. Each name is a row of the official environment variable
+# reference or the authentication page, read on 2026-12-04 (docs/api-references/claude-code-credential-variables.json
+# and claude-code-authentication.json). A variable that only holds a region, a project id or a key file path is not listed.
+CLAUDE_BILLING = frozenset({
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_AWS_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_GOOGLE_CLOUD_BASE_URL",
+    "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "ANTHROPIC_FOUNDRY_BASE_URL",
+    "ANTHROPIC_FOUNDRY_RESOURCE", "AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+    "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_IDENTITY_TOKEN_FILE",
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"})
+CODEX_BILLING = frozenset({"OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"})
 # Variables that override the model or effort the lock chose (documented precedence over --model and --effort).
-CLAUDE_IDENTITY = frozenset({"CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"})
-
+CLAUDE_IDENTITY = frozenset({"CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL",
+                             "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_SUBAGENT_EFFORT"})
 
 class ArgvError(ValueError):
     """A request the documented command line cannot express safely."""
@@ -114,6 +122,16 @@ def codex_exec_argv(codex: str, *, model: str, effort: str, sandbox: str, workdi
         if on:
             out.append(flag)
     return out + ["-"]
+
+
+def claude_auth_status_argv(claude: str) -> list[str]:
+    """`claude auth status`: the login method as JSON. It reads local state and sends no prompt (docs/api-references/claude-code-auth-status.json)."""
+    return [_absolute(claude, "the claude executable"), "auth", "status"]
+
+
+def codex_login_status_argv(codex: str) -> list[str]:
+    """`codex login status`: the active authentication mode as one line (docs/api-references/codex-login-status.json)."""
+    return [_absolute(codex, "the codex executable"), "login", "status"]
 
 
 def _strip(base: Mapping[str, str], names: frozenset[str]) -> tuple[dict[str, str], list[str]]:

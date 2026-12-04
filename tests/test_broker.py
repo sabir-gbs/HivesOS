@@ -7,9 +7,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from hivesos import argv
+from hivesos.auth import AuthReading
 from hivesos.broker import Broker, LaunchRequest, NotOwned
 from hivesos.store import InvalidTransition, StaleFence, Store
-from tests.fakes import FakeAdapter, pem
+from tests.fakes import FakeAdapter, pem, subscription
 
 T0 = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
 SECRET = "s3cret-value-0123456789"
@@ -39,7 +40,13 @@ class Base(unittest.TestCase):
         self.store.create_root("r", max_live=12)
         self.claude, self.codex = FakeAdapter(), FakeAdapter("codex")
         self.env: dict[str, str] = {"PATH": "p"}
-        self.broker = Broker(self.store, {"claude-code": self.claude, "codex": self.codex}, env=self.env)
+        self.readings: dict[str, AuthReading] = {}  # a provider with no entry reads as the subscription login
+        self.auth_calls: list[str] = []
+        self.broker = Broker(self.store, {"claude-code": self.claude, "codex": self.codex}, env=self.env, auth=self.auth)
+
+    def auth(self, provider: str) -> AuthReading:
+        self.auth_calls.append(provider)
+        return self.readings.get(provider, subscription(provider))
 
     def req(self, wp: str, *, role: str = "general-worker", root: str = "r", attempt: int = 1, **kw) -> LaunchRequest:  # type: ignore[no-untyped-def]
         return LaunchRequest(root_id=root, work_package=wp, attempt=attempt, invocation_id=f"inv-{wp}", role=role, task=kw.pop("task", "do the work"), **kw)
@@ -202,6 +209,41 @@ class PreflightTests(Base):
         self.assertNotIn(SECRET.encode(), self.database_bytes())
         self.assertEqual(self.go("a").status, "started")  # a clean environment launches again
 
+    def test_a_provider_that_is_not_on_the_subscription_login_is_blocked_and_the_other_provider_is_not(self) -> None:
+        self.readings["claude-code"] = AuthReading("claude-code", "api_key", ("auth-mode:claude-code:api_key", "auth-config:claude-code:apiKeyHelper"))
+        self.blocked(self.go("a"), "auth-mode:claude-code:api_key", "auth-config:claude-code:apiKeyHelper")
+        self.assertEqual(self.go("b", role="backend-worker").status, "started")
+        self.assertEqual(self.auth_calls, ["claude-code", "codex"])
+
+    def test_an_auth_mode_that_cannot_be_read_blocks_the_launch(self) -> None:
+        def explode(provider: str) -> AuthReading:
+            raise OSError(f"cannot read {SECRET}")
+
+        for reader in (explode, lambda p: None, lambda p: subscription("codex"), lambda p: "ok"):
+            with self.subTest(reader=getattr(reader, "__name__", "")):
+                broker = Broker(self.store, {"claude-code": self.claude, "codex": self.codex}, env=self.env, auth=reader)  # type: ignore[arg-type]
+                self.blocked(broker.launch(self.req("a")), "auth-mode:claude-code:unreadable")
+        self.assertNotIn(SECRET.encode(), self.database_bytes())
+
+    def test_the_reading_is_taken_again_at_every_launch(self) -> None:
+        self.assertEqual(self.go("a").status, "started")
+        self.readings["claude-code"] = AuthReading("claude-code", "none", ("auth-mode:claude-code:none",))
+        out = self.go("b")
+        self.assertEqual((out.status, out.reasons, len(self.claude.started)), ("blocked", ("auth-mode:claude-code:none",), 1))
+        del self.readings["claude-code"]
+        self.assertEqual(self.go("c").status, "started")
+
+    def test_a_reason_that_is_not_a_fixed_word_is_never_stored(self) -> None:
+        self.readings["claude-code"] = AuthReading("claude-code", "x", (f"auth-mode:claude-code:{SECRET}", "has a space", "auth-config:claude-code:env:ANTHROPIC_BASE_URL"))
+        self.blocked(self.go("a"), "auth-mode:claude-code:unreadable", "auth-mode:claude-code:unreadable", "auth-config:claude-code:env:ANTHROPIC_BASE_URL")
+        self.assertNotIn(SECRET.encode(), self.database_bytes())
+
+    def test_the_auth_reasons_come_after_the_billing_variables_and_before_the_task_and_access_checks(self) -> None:
+        self.env["ANTHROPIC_API_KEY"] = SECRET
+        self.readings["claude-code"] = AuthReading("claude-code", "api_key", ("auth-mode:claude-code:api_key",))
+        self.blocked(self.go("a", task=f"use {SECRET}", permission_mode="bypassPermissions"), "billing-env:ANTHROPIC_API_KEY",
+                     "auth-mode:claude-code:api_key", "secret-in-task:env:ANTHROPIC_API_KEY", "unapproved-access:permission-mode")
+
     def test_a_block_is_logged_with_names_only(self) -> None:
         self.env["SERVICE_API_KEY"] = SECRET
         self.blocked(self.go("a", task=f"use {SECRET}", side_effects=("publish",)),
@@ -230,14 +272,14 @@ class PreflightTests(Base):
         self.assertNotIn(b"example.test", self.database_bytes())
 
     def test_a_provider_with_no_adapter_is_blocked_and_never_replaced_by_another(self) -> None:
-        only_claude = Broker(self.store, {"claude-code": self.claude}, env=self.env)
+        only_claude = Broker(self.store, {"claude-code": self.claude}, env=self.env, auth=self.auth)
         self.blocked(only_claude.launch(self.req("a", role="backend-worker")), "no-adapter:codex")
         self.assertEqual(only_claude.launch(self.req("b")).status, "started")
 
     def test_reasons_come_in_a_fixed_order(self) -> None:
         self.env["ANTHROPIC_API_KEY"] = SECRET
         self.env["X_TOKEN"] = "other-token-value-98765"
-        only_claude = Broker(self.store, {"claude-code": self.claude}, env=self.env)
+        only_claude = Broker(self.store, {"claude-code": self.claude}, env=self.env, auth=self.auth)
         out = only_claude.launch(self.req("a", role="backend-worker", task="use other-token-value-98765", permission_mode="bypassPermissions",
                                           sandbox="danger-full-access", side_effects=("publish",)))
         self.blocked(out, "billing-env:ANTHROPIC_API_KEY", "secret-in-task:env:X_TOKEN", "unapproved-access:permission-mode",
@@ -367,7 +409,7 @@ class CancelTests(Base):
         with self.assertRaises(NotOwned):
             self.broker.cancel(999)
         a = self.go("a")
-        later = Broker(self.store, {"claude-code": FakeAdapter()}, env=self.env)
+        later = Broker(self.store, {"claude-code": FakeAdapter()}, env=self.env, auth=self.auth)
         with self.assertRaises(NotOwned):
             later.cancel(a.lease.lease_id)
         self.assertEqual(self.claude.cancelled, [])
@@ -521,7 +563,7 @@ class RestartTests(Base):
     def test_a_new_broker_starts_a_new_session_and_leaves_a_running_process_alone(self) -> None:
         a = self.go("a")
         later_claude = FakeAdapter()
-        later = Broker(self.store, {"claude-code": later_claude, "codex": FakeAdapter()}, env=self.env)
+        later = Broker(self.store, {"claude-code": later_claude, "codex": FakeAdapter()}, env=self.env, auth=self.auth)
         self.assertEqual((self.broker.epoch, later.epoch), (1, 2))
         self.assertEqual(later.pump(), [])
         self.assertEqual((later_claude.polls, later_claude.cancelled), (0, []))
@@ -536,7 +578,7 @@ class RestartTests(Base):
         self.claude.explode = None
         again = self.go("a")  # retrying the key must not start a second process
         self.assertEqual((again.status, again.existing, self.claude.started), ("start-unknown", True, []))
-        Broker(self.store, {"claude-code": FakeAdapter(), "codex": FakeAdapter()}, env=self.env)
+        Broker(self.store, {"claude-code": FakeAdapter(), "codex": FakeAdapter()}, env=self.env, auth=self.auth)
         q = self.store.get_lease(lease.lease_id)
         self.assertEqual((q.state, q.holds_slot), ("reconciling", True))
         self.assertGreater(q.fencing_token, lease.fencing_token)
@@ -545,7 +587,7 @@ class RestartTests(Base):
         self.store.create_root("s", max_live=1)
         a, b = self.go("a", root="s"), self.go("b", root="s")
         later_claude = FakeAdapter()
-        later = Broker(self.store, {"claude-code": later_claude, "codex": FakeAdapter()}, env=self.env)
+        later = Broker(self.store, {"claude-code": later_claude, "codex": FakeAdapter()}, env=self.env, auth=self.auth)
         self.store.release(a.lease.lease_id, a.lease.fencing_token, "completed", termination_confirmed=True)  # an operator frees the old slot
         later.pump()
         lost = self.store.lease_for_request(b.request_id)

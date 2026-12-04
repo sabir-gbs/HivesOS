@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+from hivesos.auth import AuthReading
 from hivesos.broker import LaunchRefused, LaunchRequest, RunStatus
 from hivesos.proctree import Termination
 from hivesos.store import Lease
@@ -17,6 +18,11 @@ from hivesos.store import Lease
 def pem(label: str, body: str = "AAAA", *, end: bool = True) -> str:
     """A PEM block built at run time, so that no source line holds a literal private-key header for a scanner to flag."""
     return f"-----BEGIN {label}-----\n{body}" + (f"\n-----END {label}-----" if end else "")
+
+
+def subscription(provider: str) -> AuthReading:
+    """The reading of a provider that is signed in with the owner's subscription and has no overriding setting."""
+    return AuthReading(provider, "subscription")
 
 
 @dataclass

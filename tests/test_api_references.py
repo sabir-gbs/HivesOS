@@ -19,7 +19,9 @@ EXPECTED = {"claude-code-headless-call", "claude-code-environment-variables", "c
             "python-subprocess-popen", "python-os-killpg", "python-os-kill", "python-os-open-fchmod", "posix-kill-null-signal",
             "posix-killpg-equivalence", "posix-setsid", "posix-signal-kill-and-term", "windows-createjobobjectw", "windows-openprocess",
             "windows-assignprocesstojobobject", "windows-terminatejobobject", "windows-queryinformationjobobject",
-            "windows-getexitcodeprocess", "windows-closehandle"}
+            "windows-getexitcodeprocess", "windows-closehandle",
+            "claude-code-auth-status", "claude-code-authentication", "claude-code-api-key-helper", "claude-code-settings-files",
+            "claude-code-credential-variables", "codex-login-status", "codex-auth-credentials", "codex-config-routing-keys"}
 UUID = "123e4567-e89b-42d3-a456-426614174000"
 REFS = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(DIR.glob("*.json"))}
 
@@ -47,7 +49,8 @@ class ReferenceRecordTests(unittest.TestCase):
             self.assertTrue(url.startswith("https://"), name)
             self.assertIn(url.split("/")[2], OFFICIAL_HOSTS, name)
             self.assertRegex(doc["content_sha_256"], r"^[0-9a-f]{64}$", name)
-            self.assertTrue(doc["retrieval_timestamp"].startswith("2026-12-02T"), name)
+            self.assertRegex(doc["retrieval_timestamp"], r"^2026-12-\d\dT\d\d:\d\d:\d\dZ$", name)
+            self.assertGreaterEqual(doc["retrieval_timestamp"], "2026-12-02T", name)
             self.assertIn("no live provider call", doc["limitations"].lower(), name)
 
 
@@ -74,13 +77,13 @@ class BuilderTraceTests(unittest.TestCase):
             self.assertTrue(named(f, text), f"{f} is not in the codex-exec-call record")
 
     def test_every_stripped_or_set_variable_is_recorded(self) -> None:
-        rec = REFS["claude-code-environment-variables"]
+        claude = " ".join(REFS[n]["parameters"] for n in ("claude-code-environment-variables", "claude-code-credential-variables", "claude-code-authentication"))
         for name in sorted(argv.CLAUDE_BILLING | argv.CLAUDE_IDENTITY) + ["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"]:
-            self.assertIn(name, rec["parameters"], name)
-        self.assertIn("v2.1.217 or later", rec["enums_and_constraints_read"])
-        keys = REFS["codex-api-key-variables"]["parameters"]
+            self.assertRegex(claude, rf"(?<![A-Z0-9_]){name}(?![A-Z0-9_])", name)
+        self.assertIn("v2.1.217 or later", REFS["claude-code-environment-variables"]["enums_and_constraints_read"])
+        codex = " ".join(REFS[n]["parameters"] for n in ("codex-api-key-variables", "codex-auth-credentials"))
         for name in sorted(argv.CODEX_BILLING):
-            self.assertIn(name, keys, name)
+            self.assertRegex(codex, rf"(?<![A-Z0-9_]){name}(?![A-Z0-9_])", name)
 
     def test_the_documented_enums_the_builder_relies_on_are_in_the_records(self) -> None:
         text = REFS["claude-code-headless-call"]["enums_and_constraints_read"]
