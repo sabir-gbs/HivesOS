@@ -36,7 +36,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Iterator, Mapping, Sequence
+from typing import Collection, Iterator, Mapping, Sequence
 
 from hivesos import redact
 from hivesos.proctree import WINDOWS
@@ -129,8 +129,9 @@ def _is_link(entry: "os.DirEntry[str]") -> bool:
         return True  # what cannot be examined is not followed
 
 
-def _walk(root: Path, rel: str = "") -> Iterator[tuple[str, str, Path]]:
-    """(relative path, kind, real path) of everything under root, in the order the platform lists it. kind: file, symlink, special or unreadable. Nothing is followed."""
+def _walk(root: Path, rel: str = "", skip: Collection[str] = ()) -> Iterator[tuple[str, str, Path]]:
+    """(relative path, kind, real path) of everything under root, in the order the platform lists it. kind: file, symlink, special or unreadable. Nothing is followed.
+    `skip` names entries to leave out at the top level only, and are not entered."""
     here = root / rel if rel else root
     try:
         with os.scandir(here) as it:
@@ -139,6 +140,8 @@ def _walk(root: Path, rel: str = "") -> Iterator[tuple[str, str, Path]]:
         yield rel, "unreadable", here
         return
     for entry in entries:
+        if entry.name in skip:  # the recursion below passes no skip, so this only ever applies at the top
+            continue
         name = f"{rel}/{entry.name}" if rel else entry.name
         if _is_link(entry):
             yield name, "symlink", Path(entry.path)

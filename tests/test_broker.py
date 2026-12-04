@@ -13,6 +13,7 @@ from hivesos.backoff import BackoffPolicy
 from hivesos.capacity import CapacityPolicy
 from hivesos.broker import Broker, LaunchRequest, NotOwned, Presence, RunStatus
 from hivesos.store import InvalidTransition, StaleFence, Store
+from hivesos.workspace import claim_writes
 from tests.fakes import FakeAdapter, pem, subscription
 
 T0 = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
@@ -1400,6 +1401,43 @@ class CapacityTests(Base):
 
     def test_the_report_without_a_policy_has_no_cap(self) -> None:
         self.assertEqual(self.broker.capacity_report()["claude-code"], {"status": "unknown", "quota": "unknown", "cap": None, "live": 0})
+
+
+class WriteScopeTests(Base):
+    """RT-06: two writers of one file are serialized by the store, writers of different files are not. Scopes come from hivesos.workspace."""
+
+    def test_a_second_writer_of_the_same_file_waits_until_the_first_ends(self) -> None:
+        scopes = claim_writes(self.store, ["src/main.py"])
+        first, second = self.go("a", resources=scopes), self.go("b", resources=scopes)
+        self.assertEqual((first.status, second.status), ("started", "queued"))
+        self.assertEqual(len(self.claude.started), 1)
+        self.claude.finish("fake:1")
+        self.broker.pump()
+        self.assertEqual(len(self.claude.started), 2)  # the queued writer starts only after the first one ended
+        self.assertEqual(self.store.lease_for_request(second.request_id).state, "running")
+
+    def test_writers_of_different_files_run_together(self) -> None:
+        one, two = self.go("a", resources=claim_writes(self.store, ["a.py"])), self.go("b", resources=claim_writes(self.store, ["b.py"]))
+        self.assertEqual((one.status, two.status, len(self.claude.started)), ("started", "started", 2))
+
+    def test_a_writer_of_two_files_waits_for_either_and_no_pair_can_deadlock(self) -> None:
+        ab, ba = claim_writes(self.store, ["a.py", "b.py"]), claim_writes(self.store, ["b.py", "a.py"])
+        self.assertEqual(ab, ba)  # the scopes are sorted, so the order a caller names the files in never matters
+        holds_a = self.go("a", resources=claim_writes(self.store, ["a.py"]))
+        both = self.go("both", resources=ab)
+        self.assertEqual((holds_a.status, both.status), ("started", "queued"))
+        self.claude.finish("fake:1")
+        self.broker.pump()
+        self.assertEqual(self.store.lease_for_request(both.request_id).state, "running")
+
+    def test_a_reader_with_no_write_scope_is_never_held_back(self) -> None:
+        scopes = claim_writes(self.store, ["a.py"])
+        self.go("w", resources=scopes)
+        self.assertEqual(self.go("reader").status, "started")
+
+    def test_case_alone_does_not_make_two_files(self) -> None:
+        self.go("a", resources=claim_writes(self.store, ["Src/Main.py"]))
+        self.assertEqual(self.go("b", resources=claim_writes(self.store, ["src/main.py"])).status, "queued")
 
 
 if __name__ == "__main__":
