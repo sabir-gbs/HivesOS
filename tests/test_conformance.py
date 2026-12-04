@@ -5,6 +5,8 @@ import io
 import re
 import subprocess
 import sys
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -83,6 +85,43 @@ class ExecuteTests(unittest.TestCase):
     def test_every_control_is_tried_and_listed_sorted(self) -> None:
         got = execute(fixture(sabotage={"b": variant(REAL, double=lambda x: x + 2), "a": variant(REAL, double=lambda x: x - 1)}))
         self.assertEqual((got.status, got.controls), ("FAKE_PASS", ("a", "b")))
+
+    def hang(self):  # type: ignore[no-untyped-def]
+        """A `double` that never returns while the test runs. The thread cannot be killed, so the cleanup lets it end."""
+        stop = threading.Event()
+        self.addCleanup(stop.set)
+
+        def forever(x):  # type: ignore[no-untyped-def]
+            while not stop.is_set():
+                stop.wait(0.01)
+            return x * 2
+
+        return forever
+
+    def test_a_real_run_past_the_time_limit_fails_with_a_timeout(self) -> None:
+        start = time.monotonic()
+        got = execute(fixture(impl=variant(REAL, double=self.hang())), timeout=0.5)
+        self.assertLess(time.monotonic() - start, 3)
+        self.assertEqual((got.status, got.controls, got.problems), ("FAIL", ("adds instead",), ("real: timeout: still running after 0.5 s", "no-checks")))
+
+    def test_a_planted_fault_that_runs_past_the_time_limit_is_not_caught(self) -> None:
+        got = execute(fixture(sabotage={"hangs": variant(REAL, double=self.hang())}), timeout=0.5)
+        self.assertEqual((got.status, got.controls, got.problems), ("FAIL", (), ("control-timed-out: hangs",)))
+
+    def test_a_planted_fault_that_fails_a_check_and_then_hangs_is_not_caught(self) -> None:
+        hang = self.hang()
+
+        def check_then_hang(impl, run):  # type: ignore[no-untyped-def]
+            run.expect("three doubled is six", impl.double(3), 6)
+            if impl.double(3) != 6:
+                hang(0)
+
+        got = execute(fixture(scenario=check_then_hang), timeout=0.5)
+        self.assertEqual((got.status, got.controls, got.problems), ("FAIL", (), ("control-timed-out: adds instead",)))
+
+    def test_a_fast_fixture_is_unchanged_by_a_time_limit(self) -> None:
+        got = execute(fixture(), timeout=0.5)
+        self.assertEqual((got.status, got.checks, got.controls, got.problems), ("FAKE_PASS", 2, ("adds instead",), ()))
 
     def test_variant_changes_only_what_it_names(self) -> None:
         bad = variant(types.SimpleNamespace(a=1, b=2), b=3)
