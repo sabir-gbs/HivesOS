@@ -241,3 +241,23 @@ def read_codex(codex: str, *, env: Mapping[str, str], home: str | Path, run: Run
     mode = _codex_mode(code, out, err)
     found = [] if mode == CODEX_SUBSCRIPTION else [f"auth-mode:{CODEX}:{mode}"]
     return AuthReading(CODEX, mode, tuple(found) + codex_config_blockers(env, home=home))
+
+
+def session_reader(*, claude: str | None, codex: str | None, env: Mapping[str, str], home: str | Path, project_dir: str | Path | None = None,
+                   run: Runner = run_cli, windows: bool = WINDOWS, timeout: float = TIMEOUT) -> Callable[[str], AuthReading]:
+    """The `auth` callable for `Broker`: each provider is read on its first launch and the reading is kept for the session.
+    claude and codex are the absolute paths of the installed clients, or None when one is missing, which reads as unreadable and runs nothing.
+    shortcut: a login or setting changed during the session is seen only by the next session's reader; upgrade by re-reading at an interval."""
+    kept: dict[str, AuthReading] = {}
+
+    def read(provider: str) -> AuthReading:
+        if provider not in kept:  # a reader that raises keeps nothing, so the next launch reads again
+            if provider == CLAUDE and claude:
+                kept[provider] = read_claude(claude, env=env, home=home, project_dir=project_dir, run=run, windows=windows, timeout=timeout)
+            elif provider == CODEX and codex:
+                kept[provider] = read_codex(codex, env=env, home=home, run=run, timeout=timeout)
+            else:
+                kept[provider] = AuthReading(provider, "unreadable", (f"auth-mode:{provider}:unreadable",))
+        return kept[provider]
+
+    return read

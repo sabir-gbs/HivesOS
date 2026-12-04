@@ -35,7 +35,7 @@ Every item ends with its eval. An item is done only when the eval gives the stat
 | ID | Item | Owner gate | Eval and expected result |
 |---|---|---|---|
 | H1 | Real provider adapters for Claude Code and Codex behind the broker interface (`start`, `poll`, `cancel`), built on `hivesos/argv.py` | None to build. Running them against a client uses quota | A contract suite passes against the fake adapter and against a stub executable on each platform. No API key reaches a child. The ApiReference for each call exists before the call runs |
-| H2 | Wire a per-session cached auth reader into the broker, so `Broker(auth=...)` is fed by `hivesos.auth` | None | A launch with the reader set to `api_key`, then to `claude.ai`, is blocked, then started, with one status call per session and not per launch |
+| H2 | Done 2026-12-04 (`hivesos.auth.session_reader`, `SessionReaderTests`, 12 of 12 mutants killed). Wire a per-session cached auth reader into the broker, so `Broker(auth=...)` is fed by `hivesos.auth` | None | A launch with the reader set to `api_key`, then to `claude.ai`, is blocked, then started, with one status call per session and not per launch |
 | H3 | S10 one-line skill install. Check the install mechanism against the live Claude Code documentation first | None | A scratch install on a clean config directory loads the skill. The README shows the one line |
 | H4 | Windows real-host run for RT-26 (the laptop was offline on 2026-12-04) | Laptop must be online | The suite passes on the Windows host. CI already covers Windows |
 | H5 | Owner decisions: providers and call counts for canaries, the computer-use surface for RT-16, cutover authorization and rollback window | Owner | Each decision is recorded in the plan with its date and the owner's words |

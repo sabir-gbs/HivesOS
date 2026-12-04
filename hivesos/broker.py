@@ -6,7 +6,8 @@ A request goes through four gates, in this order:
    or routing variable, when the provider's auth reading has a blocker or cannot be read, when the task carries a secret,
    when it asks to bypass approvals, when it declares an external side effect, or when its provider has no adapter.
    A block names what was found and never a value (section 4.2). The auth reading comes from the `auth` callable the
-   caller supplies (hivesos.auth builds one per provider) and is asked for at every launch, so a cache belongs in the caller.
+   caller supplies and is asked for at every launch, so a cache belongs in the caller: `hivesos.auth.session_reader` reads each
+   provider once per session.
 2. The store. It grants, queues or denies the request atomically under the caps, the depth limit and the idempotency key.
 3. The adapter. A process is started only for a granted lease, and its handle is recorded in the store at once.
 4. Release. A slot is freed only after the adapter confirms that the whole process tree ended (section 5).

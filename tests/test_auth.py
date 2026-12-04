@@ -40,6 +40,11 @@ def status(method: str, **extra) -> str:  # type: ignore[no-untyped-def]
     return json.dumps({"loggedIn": method != "none", "authMethod": method, "email": EMAIL, "orgName": "Some Org", **extra})
 
 
+def both(claude: Run, codex: Run):  # type: ignore[no-untyped-def]
+    """One runner for both clients, as in production: `auth status` goes to the Claude fake, `login status` to the Codex one."""
+    return lambda args, env, timeout: (claude if args[1] == "auth" else codex)(args, env, timeout)
+
+
 class Files(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -360,6 +365,88 @@ class ReadTests(Files):
     def test_a_clean_machine_reads_as_ok_for_both_providers(self) -> None:
         self.assertTrue(auth.read_claude(CLAUDE, env={}, home=self.home, project_dir=self.project, run=Run(0, status("claude.ai"))).ok)
         self.assertTrue(auth.read_codex(CODEX, env={}, home=self.home, run=Run(0, "", "Logged in using ChatGPT\n")).ok)
+
+
+class SessionReaderTests(Files):
+    """The reader the broker is given: one status call per provider per session (plan item H2)."""
+
+    def reader(self, claude_run=None, codex_run=None, **kw):  # type: ignore[no-untyped-def]
+        self.claude_run = claude_run or Run(0, status("claude.ai"))
+        self.codex_run = codex_run or Run(0, "", "Logged in using ChatGPT\n")
+        kw.setdefault("claude", CLAUDE)
+        kw.setdefault("codex", CODEX)
+        return auth.session_reader(env={"PATH": "p"}, home=self.home, project_dir=self.project, run=both(self.claude_run, self.codex_run), **kw)
+
+    def test_each_provider_is_read_by_its_own_reader(self) -> None:
+        read = self.reader()
+        self.assertEqual((read("claude-code").mode, read("claude-code").ok), ("claude.ai", True))
+        self.assertEqual((read("codex").mode, read("codex").ok), ("chatgpt", True))
+        self.assertEqual([c[0][1:] for c in self.claude_run.calls], [["auth", "status"]])
+        self.assertEqual([c[0][1:] for c in self.codex_run.calls], [["login", "status"]])
+
+    def test_the_status_command_runs_once_per_session_and_not_per_launch(self) -> None:
+        read = self.reader(claude_run=Run(0, status("api_key")))
+        for _ in range(5):
+            self.assertEqual(read("claude-code").blockers, ("auth-mode:claude-code:api_key",))
+        self.assertEqual(len(self.claude_run.calls), 1)
+        self.assertEqual(len(self.codex_run.calls), 0)  # a provider nobody launches is never read
+
+    def test_a_new_session_reads_again(self) -> None:
+        self.assertFalse(self.reader(claude_run=Run(0, status("api_key")))("claude-code").ok)
+        self.assertTrue(self.reader(claude_run=Run(0, status("claude.ai")))("claude-code").ok)
+
+    def test_settings_found_after_the_first_read_are_not_seen_until_the_next_session(self) -> None:
+        read = self.reader()
+        self.assertTrue(read("claude-code").ok)
+        self.settings("user", {"apiKeyHelper": "x"})
+        self.assertTrue(read("claude-code").ok)  # the documented limit of a per-session cache
+        self.assertEqual(self.reader()("claude-code").blockers, ("auth-config:claude-code:apiKeyHelper",))
+
+    def test_a_missing_client_or_an_unknown_provider_reads_as_unreadable_and_runs_nothing(self) -> None:
+        read = self.reader(claude=None, codex=None)
+        self.assertEqual(read("claude-code"), auth.AuthReading("claude-code", "unreadable", ("auth-mode:claude-code:unreadable",)))
+        self.assertEqual(read("codex"), auth.AuthReading("codex", "unreadable", ("auth-mode:codex:unreadable",)))
+        self.assertEqual(read("fake").blockers, ("auth-mode:fake:unreadable",))
+        self.assertEqual((self.claude_run.calls, self.codex_run.calls), ([], []))
+
+    def test_a_reader_that_raises_is_not_cached(self) -> None:
+        read = self.reader()
+        with mock.patch.object(auth, "read_claude", side_effect=OSError("boom")):
+            with self.assertRaises(OSError):
+                read("claude-code")
+        self.assertTrue(read("claude-code").ok)  # the broker turns the raise into unreadable; the next launch tries again
+        self.assertEqual(len(self.claude_run.calls), 1)
+
+    def test_the_parent_env_home_project_and_platform_reach_the_readings(self) -> None:
+        self.settings("project", {"apiKeyHelper": "x"})
+        self.put(self.home / ".codex" / "config.toml", 'openai_base_url = "u"')
+        read = self.reader(windows=False)
+        self.assertEqual(read("claude-code").blockers, ("auth-config:claude-code:apiKeyHelper",))
+        self.assertEqual(read("codex").blockers, ("auth-config:codex:openai_base_url",))
+        self.put(self.home / ".config" / "anthropic" / "active_config", "x")
+        self.assertEqual(self.reader(windows=True)("claude-code").blockers, ("auth-config:claude-code:apiKeyHelper",))  # Windows looks under APPDATA only
+        self.assertEqual(self.reader(windows=False)("claude-code").blockers, ("auth-config:claude-code:anthropic-profile", "auth-config:claude-code:apiKeyHelper"))
+        auth.session_reader(env={"PATH": "p", "ANTHROPIC_API_KEY": SECRET}, home=self.home, claude=CLAUDE, codex=None, run=both(self.claude_run, self.codex_run))("claude-code")
+        self.assertEqual(self.claude_run.calls[-1][1], {"PATH": "p"})  # the status command never sees the key
+
+    def test_it_feeds_the_broker_blocked_in_one_session_and_started_in_the_next(self) -> None:
+        from hivesos.broker import Broker, LaunchRequest
+        from hivesos.store import Store
+        from tests.fakes import FakeAdapter
+
+        def launch(store: Store, claude_run: Run, wp: str):  # type: ignore[no-untyped-def]
+            broker = Broker(store, {"claude-code": FakeAdapter(), "codex": FakeAdapter("codex")}, env={"PATH": "p"},
+                            auth=auth.session_reader(env={"PATH": "p"}, home=self.home, claude=CLAUDE, codex=CODEX, run=both(claude_run, Run(0, "", "Logged in using ChatGPT\n"))))
+            return [broker.launch(LaunchRequest(root_id="r", work_package=f"{wp}{n}", attempt=1, invocation_id=f"inv-{wp}{n}", role="general-worker",
+                                                task="do the work")) for n in range(3)]
+
+        store = Store(self.home / "s.db")
+        self.addCleanup(store.close)
+        store.create_root("r", max_live=12)
+        first, second = Run(0, status("api_key")), Run(0, status("claude.ai"))
+        self.assertEqual({(o.status, o.reasons) for o in launch(store, first, "a")}, {("blocked", ("auth-mode:claude-code:api_key",))})
+        self.assertEqual({o.status for o in launch(store, second, "b")}, {"started"})
+        self.assertEqual((len(first.calls), len(second.calls)), (1, 1))
 
 
 class ChildEnvTests(unittest.TestCase):
