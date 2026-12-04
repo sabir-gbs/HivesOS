@@ -49,3 +49,22 @@ def evidence_record(evidence_id: str = "evd-1", **over):  # type: ignore[no-unty
     }
     rec.update(over)
     return rec
+
+
+def calculation_record(calculation_id: str = "calc-1", **over):  # type: ignore[no-untyped-def]
+    """A Calculation record in the text conventions `hivesos/figures.py` reads: JSON in the free-text fields, `name=value` lines in the output."""
+    rec = {
+        "schema_version": 1, "record_type": "calculation", "root_id": "root-1", "round": 1, "snapshot_sha256": SNAP, "created_at": "2026-12-04T12:00:00Z",
+        "producer_invocation": "inv-analyst", "actual_model": "gpt-6.2-astra", "actual_effort": "high", "references": ["F-1"],
+        "calculation_id": calculation_id, "finding_eval_claim_refs": ["F-1"],
+        "input_sources_with_paths_or_urls": json.dumps(["data/sales.csv"]),
+        "retrieval_dates_and_sha_256_digests": json.dumps({"data/sales.csv": {"sha256": sha(b"a,1.10\nb,2.20\n"), "retrieved": "2026-12-04"}}),
+        "script_path_and_sha_256": json.dumps({"path": "calc/total.py", "sha256": sha(b"print('total')\n")}),
+        "interpreter_path_and_version": "python3 3.13.1", "library_versions": ["decimal 3.13.1"],
+        "command": json.dumps(["python3", "-I", "calc/total.py"]), "exit_code": "0", "raw_output_hash": sha(b"total=3.30\ncount=2\n"),
+        "assertions_run_and_results": json.dumps([{"assertion": "row count matches the source", "result": "pass"}, {"assertion": "no null in outputs", "result": "pass"}]),
+        "cross_check_method_and_result": json.dumps({"method": "second script using integer cents", "result": "agree"}),
+        "label": "verified", "limitations": "one source file, no currency conversion",
+    }
+    rec.update(over)
+    return rec
