@@ -195,6 +195,10 @@ class Store:
     def _now(self) -> datetime:
         return self._clock().astimezone(timezone.utc)
 
+    def now(self) -> datetime:
+        """The store's clock, in UTC. Whoever sets a time that must survive a restart uses this one, so tests and the store agree."""
+        return self._now()
+
     def _emit(self, c: sqlite3.Connection, root_id: str | None, lease_id: int | None, kind: str, **payload: Any) -> None:
         c.execute(
             "INSERT INTO events(ts_utc, root_id, lease_id, kind, payload) VALUES (?, ?, ?, ?, ?)",

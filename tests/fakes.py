@@ -36,6 +36,8 @@ class FakeProc:
     last_event: datetime | None = None  # what the provider says about its latest activity
     tool_running: bool = False
     rate_limited_until: datetime | None = None
+    failure: str | None = None  # what the provider says went wrong: rate-limit, auth or quota
+    session: str | None = None  # the provider's session or thread id, if it exposes one
 
 
 class FakeAdapter:
@@ -43,6 +45,8 @@ class FakeAdapter:
         self.prefix = prefix
         self.procs: dict[str, FakeProc] = {}
         self.started: list[tuple[int, str]] = []  # (lease id, handle), in start order
+        self.resumed: list[tuple[int, str]] = []  # (lease id, session id), in resume order; a resume starts a process too
+        self.by_lease: dict[int, str] = {}  # lease id -> the handle of the process it started, the way a real adapter finds it by a marker
         self.requests: dict[str, LaunchRequest] = {}
         self.cancelled: list[str] = []
         self.polls = 0
@@ -61,13 +65,23 @@ class FakeAdapter:
     # ---- the adapter interface ------------------------------------------------------------------
 
     def start(self, lease: Lease, request: LaunchRequest) -> str:
+        return self._spawn(lease, request, started=True, session=None)
+
+    def resume(self, lease: Lease, request: LaunchRequest, session: str) -> str:
+        return self._spawn(lease, request, started=False, session=session)
+
+    def _spawn(self, lease: Lease, request: LaunchRequest, *, started: bool, session: str | None) -> str:
         if self.refusals:
             raise LaunchRefused(self.refusals.pop(0))
         if self.explode is not None:
             raise self.explode
         handle = f"{self.prefix}:{len(self.procs) + 1}"
         self.procs[handle] = FakeProc()
-        self.started.append((lease.lease_id, handle))
+        self.by_lease[lease.lease_id] = handle
+        if started:
+            self.started.append((lease.lease_id, handle))
+        else:
+            self.resumed.append((lease.lease_id, str(session)))
         self.requests[handle] = request
         self.peak = max(self.peak, len(self.alive_handles()))
         if self.crash_after_spawn is not None:
@@ -81,7 +95,7 @@ class FakeAdapter:
         if self.poll_error is not None:
             raise self.poll_error
         p = self.procs[handle]
-        return RunStatus(p.state, p.exit_code, p.detail, p.last_event, p.tool_running, p.rate_limited_until)
+        return RunStatus(p.state, p.exit_code, p.detail, p.last_event, p.tool_running, p.rate_limited_until, p.failure, p.session)
 
     def cancel(self, handle: str) -> Termination:
         self.cancelled.append(handle)
@@ -100,7 +114,7 @@ class FakeAdapter:
         if self.unverified is not None:
             return Presence("unverified", detail=self.unverified)
         if handle is None:  # no handle was recorded: look for what this lease started
-            handle = next((h for lid, h in self.started if lid == lease.lease_id), None)
+            handle = self.by_lease.get(lease.lease_id)
             if handle is None:
                 return Presence("gone", detail="nothing was started for this lease")
         proc = self.procs.get(handle)

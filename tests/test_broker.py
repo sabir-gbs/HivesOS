@@ -9,6 +9,7 @@ from pathlib import Path
 
 from hivesos import argv
 from hivesos.auth import AuthReading
+from hivesos.backoff import BackoffPolicy
 from hivesos.broker import Broker, LaunchRequest, NotOwned, Presence, RunStatus
 from hivesos.store import InvalidTransition, StaleFence, Store
 from tests.fakes import FakeAdapter, pem, subscription
@@ -928,6 +929,324 @@ class RecoveryTests(Base):
         later.recover()
         self.assertEqual(self.store.get_lease(a.lease_id).final_state, "failed")
         self.assertEqual(self.payloads("broker-request-lost", "s"), [{"work_package": "b"}])  # its task was in the dead broker's memory
+
+
+MIN = timedelta(minutes=1)
+
+
+class FailureBase(Base):
+    def reset(self) -> None:
+        self.store.close()
+        self.setUp()
+
+    def with_policy(self, **kw) -> None:  # type: ignore[no-untyped-def]
+        self.broker = Broker(self.store, {"claude-code": self.claude, "codex": self.codex}, env=self.env, auth=self.auth,
+                             backoff=BackoffPolicy(base=kw.get("base", 1), cap=kw.get("cap", 4), max_waits=kw.get("max_waits", 3)))
+
+    def fail_with(self, wp: str, kind: str | None, *, attempt: int = 1, **proc_kw):  # type: ignore[no-untyped-def]
+        out = self.broker.launch(self.req(wp, attempt=attempt))
+        proc = (self.claude.procs[out.lease.handle])
+        proc.state, proc.failure = "failed", kind
+        for k, v in proc_kw.items():
+            setattr(proc, k, v)
+        [done] = self.broker.pump()
+        return done
+
+    def failures(self) -> list[dict]:  # type: ignore[type-arg]
+        return self.payloads("broker-failure")
+
+
+class FailureTests(FailureBase):
+    """What a failed run is recorded as, and the retry advice that follows. HIVESOS.md sections 4.2 item 3 and 6, RT-08 on fakes."""
+
+    def test_a_rate_limit_ends_the_lease_failed_and_advises_a_bounded_wait(self) -> None:
+        self.with_policy()
+        done = self.fail_with("a", "rate-limit")
+        self.assertEqual((done.final_state, self.failures()), ("failed", [{"failure": "rate-limit", "work_package": "a", "retry_after": (T0 + 1 * MIN).isoformat(), "stop": None}]))
+
+    def test_the_providers_own_time_is_never_undercut(self) -> None:
+        self.with_policy()
+        self.fail_with("a", "rate-limit", rate_limited_until=T0 + 7 * MIN)
+        self.assertEqual(self.failures()[0]["retry_after"], (T0 + 7 * MIN).isoformat())
+
+    def test_a_provider_time_in_the_past_or_without_a_zone_is_ignored(self) -> None:
+        self.with_policy()
+        self.clock.now = T0 + 10 * MIN
+        self.fail_with("a", "rate-limit", rate_limited_until=T0 + 5 * MIN)
+        self.fail_with("b", "rate-limit", rate_limited_until=datetime(2030, 1, 1))
+        self.fail_with("c", "rate-limit", rate_limited_until="soon")
+        self.assertEqual([f["retry_after"] for f in self.failures()], [(T0 + 11 * MIN).isoformat()] * 3)
+
+    def test_each_further_rate_limit_for_the_same_work_package_waits_longer_until_the_policy_is_spent(self) -> None:
+        self.with_policy(base=1, cap=4, max_waits=3)
+        for attempt, wait in ((1, 1), (2, 2), (3, 4)):
+            self.fail_with("a", "rate-limit", attempt=attempt)
+            self.assertEqual(self.failures()[-1]["retry_after"], (self.clock.now + wait * MIN).isoformat())
+        self.fail_with("a", "rate-limit", attempt=4)
+        self.assertEqual(self.failures()[-1], {"failure": "rate-limit", "work_package": "a", "retry_after": None, "stop": "exhausted"})
+
+    def test_only_rate_limit_waits_count_and_only_in_the_same_root(self) -> None:
+        self.with_policy(base=1, cap=4, max_waits=3)
+        self.fail_with("a", "quota")  # a different kind of failure of the same work package is not a rate-limit wait
+        self.fail_with("a", "rate-limit", attempt=2)
+        self.assertEqual(self.failures()[-1]["retry_after"], (T0 + 1 * MIN).isoformat())
+        self.store.create_root("s", max_live=2)
+        other = self.broker.launch(self.req("a", root="s")).lease  # the same work package id in another root
+        self.claude.procs[other.handle].state, self.claude.procs[other.handle].failure = "failed", "rate-limit"
+        self.broker.pump()
+        self.assertEqual(self.payloads("broker-failure", "s")[-1]["retry_after"], (T0 + 1 * MIN).isoformat())
+
+    def test_waits_are_counted_per_work_package(self) -> None:
+        self.with_policy(base=1, cap=4, max_waits=2)
+        self.fail_with("a", "rate-limit")
+        self.fail_with("b", "rate-limit")
+        self.assertEqual([f["stop"] for f in self.failures()], [None, None])
+
+    def test_a_wait_that_would_use_up_the_root_budget_stops_instead(self) -> None:
+        self.with_policy(base=5, cap=10, max_waits=3)
+        self.store.create_root("d", max_live=2, deadline=T0 + 5 * MIN)
+        out = self.broker.launch(self.req("a", root="d"))
+        self.claude.procs[out.lease.handle].state = "failed"
+        self.claude.procs[out.lease.handle].failure = "rate-limit"
+        self.broker.pump()
+        self.assertEqual(self.payloads("broker-failure", "d"), [{"failure": "rate-limit", "work_package": "a", "retry_after": None, "stop": "no-time"}])
+
+    def test_a_root_whose_deadline_has_already_passed_stops_instead_of_waiting(self) -> None:
+        self.with_policy(base=1, cap=4, max_waits=3)
+        self.store.create_root("d", max_live=2, deadline=T0 + 5 * MIN)
+        out = self.broker.launch(self.req("a", root="d"))
+        self.clock.now = T0 + 10 * MIN
+        self.claude.procs[out.lease.handle].state = "failed"
+        self.claude.procs[out.lease.handle].failure = "rate-limit"
+        self.broker.pump()
+        self.assertEqual(self.payloads("broker-failure", "d")[-1]["stop"], "no-time")
+
+    def test_with_no_policy_a_rate_limit_stops_retries_until_the_owner_sets_one(self) -> None:
+        self.fail_with("a", "rate-limit")
+        self.assertEqual(self.failures(), [{"failure": "rate-limit", "work_package": "a", "retry_after": None, "stop": "no-policy"}])
+
+    def test_an_auth_or_quota_error_blocks_the_lease_and_stops_retries(self) -> None:
+        self.with_policy()
+        for kind in ("auth", "quota"):
+            done = self.fail_with(kind, kind)
+            self.assertEqual(done.final_state, "blocked", kind)
+        self.assertEqual(self.failures(), [{"failure": "auth", "work_package": "auth", "retry_after": None, "stop": "auth"},
+                                           {"failure": "quota", "work_package": "quota", "retry_after": None, "stop": "quota"}])
+
+    def test_a_failure_with_no_known_kind_is_a_plain_failure(self) -> None:
+        self.with_policy()
+        for kind in (None, "sulking", ""):
+            self.assertEqual(self.fail_with(f"w{kind}", kind).final_state, "failed")
+        self.assertEqual(self.failures(), [])
+
+    def test_a_nonzero_exit_with_a_known_kind_is_classified_too_and_a_clean_exit_is_not(self) -> None:
+        self.with_policy()
+        a = self.broker.launch(self.req("a")).lease
+        self.claude.procs[a.handle].state, self.claude.procs[a.handle].exit_code, self.claude.procs[a.handle].failure = "exited", 1, "quota"
+        [done] = self.broker.pump()
+        self.assertEqual((done.final_state, self.failures()[0]["stop"]), ("blocked", "quota"))
+        b = self.broker.launch(self.req("b")).lease
+        self.claude.procs[b.handle].state, self.claude.procs[b.handle].exit_code, self.claude.procs[b.handle].failure = "exited", 0, "quota"
+        [ok] = self.broker.pump()
+        self.assertEqual((ok.final_state, len(self.failures())), ("completed", 1))
+
+    def test_the_failure_is_recorded_once_even_when_the_end_is_not_confirmed_at_first(self) -> None:
+        self.with_policy()
+        a = self.broker.launch(self.req("a")).lease
+        proc = self.claude.procs[a.handle]
+        proc.state, proc.failure, proc.stubborn = "failed", "rate-limit", True
+        self.assertEqual((self.broker.pump(), self.failures()), ([], []))
+        proc.stubborn = False
+        [done] = self.broker.pump()
+        self.assertEqual((done.final_state, len(self.failures())), ("failed", 1))
+
+    def test_a_session_id_is_recorded_when_it_first_appears_and_when_it_changes(self) -> None:
+        a = self.broker.launch(self.req("a")).lease
+        proc = self.claude.procs[a.handle]
+        self.broker.pump()
+        self.assertEqual(self.payloads("broker-session"), [])
+        proc.session = "sess-1"
+        self.broker.pump()
+        self.broker.pump()
+        proc.session = "sess-2"
+        self.broker.pump()
+        self.assertEqual(self.payloads("broker-session"), [{"session": "sess-1"}, {"session": "sess-2"}])
+
+    def test_a_session_id_that_is_not_a_plain_id_is_not_recorded(self) -> None:
+        a = self.broker.launch(self.req("a")).lease
+        proc = self.claude.procs[a.handle]
+        for bad in ("has a space", "x" * 129, 12345, "../../etc", ""):
+            proc.session = bad  # type: ignore[assignment]
+            self.broker.pump()
+        self.assertEqual(self.payloads("broker-session"), [])
+
+
+class RetryTests(FailureBase):
+    """A retry or resume is a launch like any other: it takes a slot, passes preflight, and never runs while the prior execution is active or unknown."""
+
+    def req2(self, wp: str, attempt: int, **kw) -> LaunchRequest:  # type: ignore[no-untyped-def]
+        return self.req(wp, attempt=attempt, **kw)
+
+    def blocked(self, out, *reasons: str) -> None:  # type: ignore[no-untyped-def]
+        self.assertEqual((out.status, out.reasons), ("blocked", reasons))
+
+    def test_a_retry_is_refused_while_the_prior_execution_holds_its_slot(self) -> None:
+        a = self.broker.launch(self.req("a")).lease
+        self.blocked(self.broker.retry(a.lease_id, self.req2("a", 2)), "retry-prior-active")
+        self.assertEqual(self.payloads("broker-retry-refused"), [{"reason": "retry-prior-active"}])
+        self.broker.transition(a.lease_id, "reconciling")  # unknown counts as active
+        self.blocked(self.broker.retry(a.lease_id, self.req2("a", 2)), "retry-prior-active")
+        self.assertEqual(len(self.claude.started), 1)
+
+    def test_a_retry_of_an_unknown_lease_a_different_work_package_or_a_completed_one_is_refused(self) -> None:
+        self.blocked(self.broker.retry(999, self.req2("a", 2)), "retry-unknown-lease")
+        self.assertEqual([e["payload"] for e in self.store.events() if e["kind"] == "broker-retry-refused"], [{"reason": "retry-unknown-lease"}])
+        a = self.broker.launch(self.req("a")).lease
+        self.claude.finish(a.handle)
+        self.broker.pump()
+        self.blocked(self.broker.retry(a.lease_id, self.req2("a", 2)), "retry-prior-completed")
+        self.claude.procs[a.handle].state = "running"
+        b = self.broker.launch(self.req("b")).lease
+        self.claude.procs[b.handle].state = "failed"
+        self.broker.pump()
+        self.blocked(self.broker.retry(b.lease_id, self.req2("other", 2)), "retry-other-work-package")
+        self.store.create_root("s", max_live=2)
+        self.blocked(self.broker.retry(b.lease_id, self.req2("b", 2, root="s")), "retry-other-work-package")
+
+    def test_a_timed_out_lease_may_be_retried_as_a_new_invocation(self) -> None:
+        a = self.broker.launch(self.req("a")).lease
+        self.broker.cancel(a.lease_id, "timed-out")
+        out = self.broker.retry(a.lease_id, self.req2("a", 2))
+        self.assertEqual((out.status, len(self.claude.started), self.claude.resumed), ("started", 2, []))
+        self.assertEqual(self.payloads("broker-retry"), [{"prior": a.lease_id, "mode": "new"}])
+        self.assertGreater(out.lease.lease_id, a.lease_id)
+
+    def test_a_retry_waits_for_the_advised_time_and_then_goes(self) -> None:
+        self.with_policy()
+        done = self.fail_with("a", "rate-limit")
+        early = self.broker.retry(done.lease_id, self.req2("a", 2))
+        self.blocked(early, "retry-backing-off")
+        self.assertEqual(early.retry_after, T0 + 1 * MIN)
+        self.clock.now = T0 + 1 * MIN
+        self.assertEqual(self.broker.retry(done.lease_id, self.req2("a", 2)).status, "started")
+
+    def test_a_retry_is_refused_after_the_policy_says_stop(self) -> None:
+        self.with_policy()
+        for kind, stop in (("auth", "auth"), ("quota", "quota")):
+            done = self.fail_with(kind, kind)
+            self.blocked(self.broker.retry(done.lease_id, self.req2(kind, 2)), f"retry-stopped:{stop}")
+        self.with_policy(max_waits=1)
+        first = self.fail_with("w", "rate-limit")
+        self.clock.now = T0 + 5 * MIN
+        again = self.broker.retry(first.lease_id, self.req2("w", 2))
+        self.assertEqual(again.status, "started")
+        self.claude.procs[again.lease.handle].state = "failed"
+        self.claude.procs[again.lease.handle].failure = "rate-limit"
+        [spent] = self.broker.pump()
+        self.blocked(self.broker.retry(spent.lease_id, self.req2("w", 3)), "retry-stopped:exhausted")
+
+    def test_with_no_policy_a_rate_limited_lease_is_not_retried(self) -> None:
+        done = self.fail_with("a", "rate-limit")
+        self.blocked(self.broker.retry(done.lease_id, self.req2("a", 2)), "retry-stopped:no-policy")
+
+    def test_the_latest_failure_note_of_the_prior_lease_decides(self) -> None:
+        self.with_policy()
+        done = self.fail_with("a", "rate-limit")
+        self.store.note("r", done.lease_id, "broker-failure", failure="rate-limit", work_package="a", retry_after=(T0 + 9 * MIN).isoformat(), stop=None)
+        self.blocked(self.broker.retry(done.lease_id, self.req2("a", 2)), "retry-backing-off")  # the later advice, not the first
+
+    def test_the_latest_failure_note_decides_whether_retries_stopped_in_both_directions(self) -> None:
+        self.with_policy()
+        done = self.fail_with("a", "rate-limit")
+        self.clock.now = T0 + 5 * MIN
+        self.store.note("r", done.lease_id, "broker-failure", failure="quota", work_package="a", retry_after=None, stop="quota")
+        self.blocked(self.broker.retry(done.lease_id, self.req2("a", 2)), "retry-stopped:quota")
+        self.reset()
+        done = self.fail_with("b", "rate-limit")  # no policy here: stopped
+        self.blocked(self.broker.retry(done.lease_id, self.req2("b", 2)), "retry-stopped:no-policy")
+        self.store.note("r", done.lease_id, "broker-failure", failure="rate-limit", work_package="b", retry_after=None, stop=None)
+        self.assertEqual(self.broker.retry(done.lease_id, self.req2("b", 2)).status, "started")
+
+    def test_a_retry_resumes_the_exact_session_of_the_prior_lease_when_the_adapter_can(self) -> None:
+        a = self.broker.launch(self.req("a")).lease
+        proc = self.claude.procs[a.handle]
+        proc.session = "sess-1"
+        self.broker.pump()
+        proc.session = "sess-2"
+        self.broker.pump()
+        self.broker.cancel(a.lease_id, "timed-out")
+        out = self.broker.retry(a.lease_id, self.req2("a", 2))
+        self.assertEqual((out.status, self.claude.resumed, len(self.claude.started)), ("started", [(out.lease.lease_id, "sess-2")], 1))
+        self.assertEqual(self.payloads("broker-retry"), [{"prior": a.lease_id, "mode": "resume"}])
+        self.assertEqual((self.store.held_count("r"), self.broker.owns(out.lease.lease_id)), (1, True))
+
+    def test_a_retry_starts_a_new_invocation_when_resume_is_not_possible(self) -> None:
+        cases = {
+            "adapter cannot resume": lambda: setattr(self.claude, "resume", None),
+            "no session was recorded": lambda: None,
+            "another role": None,
+        }
+        for name, prepare in cases.items():
+            with self.subTest(name):
+                self.reset()
+                a = self.broker.launch(self.req("a")).lease
+                if name != "no session was recorded":
+                    self.claude.procs[a.handle].session = "sess-1"
+                    self.broker.pump()
+                if prepare:
+                    prepare()
+                self.broker.cancel(a.lease_id, "cancelled")
+                kw = {"role": "opus-auditor"} if name == "another role" else {}
+                out = self.broker.retry(a.lease_id, self.req2("a", 2, **kw))
+                self.assertEqual((out.status, self.claude.resumed, len(self.claude.started)), ("started", [], 2), name)
+                self.assertEqual(self.payloads("broker-retry"), [{"prior": a.lease_id, "mode": "new"}], name)
+
+    def test_a_retry_takes_a_slot_like_any_launch_and_queues_when_the_root_is_full(self) -> None:
+        self.store.create_root("s", max_live=1)
+        a = self.broker.launch(self.req("a", root="s")).lease
+        self.broker.cancel(a.lease_id, "timed-out")
+        self.broker.launch(self.req("b", root="s"))  # takes the freed slot
+        out = self.broker.retry(a.lease_id, self.req2("a", 2, root="s"))
+        self.assertEqual((out.status, len(self.claude.started)), ("queued", 2))
+
+    def test_a_retry_passes_preflight_like_any_launch(self) -> None:
+        a = self.broker.launch(self.req("a")).lease
+        self.broker.cancel(a.lease_id, "timed-out")
+        self.env["ANTHROPIC_API_KEY"] = SECRET
+        out = self.broker.retry(a.lease_id, self.req2("a", 2))
+        self.assertEqual((out.status, out.reasons, len(self.claude.started)), ("blocked", ("billing-env:ANTHROPIC_API_KEY",), 1))
+        self.assertNotIn(SECRET.encode(), self.database_bytes())
+        self.assertEqual(self.payloads("broker-retry"), [])  # nothing was retried, so nothing is recorded as a retry
+
+    def test_a_retry_the_store_denies_is_not_recorded_as_a_retry(self) -> None:
+        a = self.broker.launch(self.req("a")).lease
+        self.broker.cancel(a.lease_id, "timed-out")
+        self.assertEqual(self.broker.launch(self.req("a", attempt=2)).status, "started")  # someone already relaunched it
+        out = self.broker.retry(a.lease_id, self.req2("a", 3))
+        self.assertEqual((out.status, out.reasons), ("denied", ("duplicate-work-package",)))
+        self.assertEqual(self.payloads("broker-retry"), [])
+
+    def test_a_resume_the_adapter_refuses_is_a_refused_start(self) -> None:
+        a = self.broker.launch(self.req("a")).lease
+        self.claude.procs[a.handle].session = "sess-1"
+        self.broker.pump()
+        self.broker.cancel(a.lease_id, "timed-out")
+        self.claude.refusals.append("the session expired")
+        out = self.broker.retry(a.lease_id, self.req2("a", 2))
+        self.assertEqual((out.status, out.reasons, self.claude.resumed), ("start-refused", ("the session expired",), []))
+
+    def test_a_resume_that_may_have_launched_is_held_for_reconciliation_not_repeated(self) -> None:
+        a = self.broker.launch(self.req("a")).lease
+        self.claude.procs[a.handle].session = "sess-1"
+        self.broker.pump()
+        self.broker.cancel(a.lease_id, "timed-out")
+        self.claude.explode = RuntimeError("rpc timed out")
+        out = self.broker.retry(a.lease_id, self.req2("a", 2))
+        self.assertEqual(out.status, "start-unknown")
+        self.claude.explode = None
+        self.assertEqual(self.broker.retry(a.lease_id, self.req2("a", 2)).status, "start-unknown")  # the same key again: no second process
+        self.assertEqual((self.claude.resumed, len(self.claude.started)), ([], 1))
+        self.assertEqual(len(self.payloads("broker-retry")), 1)
 
 
 if __name__ == "__main__":

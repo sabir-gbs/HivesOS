@@ -15,6 +15,12 @@ The adapter interface is `start`, `poll`, `cancel` and `locate`. `start` returns
 certain nothing was started, and any other exception means a process may exist, so the lease is held for reconciliation and
 the start is never repeated. Silence is not failure: poll never ends a process that reports it is running.
 
+A failed run is recorded by kind when the adapter says which: `rate-limit` ends the lease `failed` and advises a bounded wait, `auth`
+and `quota` end it `blocked` and stop retries (section 4.2 item 3: waited out or reported, never an API). `retry()` is the only way to
+relaunch a work package: it refuses while the prior execution holds its slot, active or unknown, honours the advised wait and the stop,
+takes a slot and passes preflight like any launch, and resumes the exact recorded session when the adapter can (section 6), otherwise
+starts a new invocation. The backoff numbers are the owner's: with no policy, a rate-limited work package is not retried.
+
 Crash recovery (section 5) is `recover()`, called once after the broker is built and before it launches anything. For every
 held lease this broker did not start, it fences the old holder, then asks the adapter `locate(lease, handle)`. The adapter
 answers `alive` (the tree is ours and runs: the broker adopts it and ends it like any other), `gone` (the whole tree is
@@ -39,18 +45,22 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+from fractions import Fraction
 from functools import cache
 from typing import Callable, Literal, Mapping, Protocol
 
 from hivesos import argv, redact
 from hivesos.auth import AuthReading, is_reason
+from hivesos.backoff import BackoffExhausted, BackoffPolicy, NoTimeToWait, retry_delay
 from hivesos.proctree import Termination
 from hivesos.registry import load_roles
-from hivesos.store import ID_RE, PROVIDER_SCOPE, InvalidTransition, Lease, StaleFence, Store
+from hivesos.store import ID_RE, PROVIDER_SCOPE, InvalidTransition, Lease, StaleFence, Store, UnknownLease
 
 ACTION = re.compile(r"^[a-z][a-z-]{0,31}$")
 CANCEL_STATES = ("cancelled", "timed-out", "blocked")  # the final states of a lease the broker ends on purpose
+FAILURE_KINDS = ("rate-limit", "auth", "quota")  # what an adapter may say went wrong; anything else is a plain failure
+MICROSECOND = timedelta(microseconds=1)
 
 
 class LaunchRefused(Exception):
@@ -99,6 +109,8 @@ class RunStatus:
     last_event: datetime | None = None  # when the provider last showed activity, if it says
     tool_running: bool = False
     rate_limited_until: datetime | None = None  # the provider asked for a pause until then, if it says
+    failure: str | None = None  # when the run ended in error and the provider says why: one of FAILURE_KINDS
+    session: str | None = None  # the provider's session or thread id, if it exposes one
 
 
 class Adapter(Protocol):
@@ -106,6 +118,8 @@ class Adapter(Protocol):
     def poll(self, handle: str) -> RunStatus: ...
     def cancel(self, handle: str) -> Termination: ...
     def locate(self, lease: Lease, handle: str | None) -> Presence: ...
+    # Optional: resume(lease, request, session) -> handle. It must check that the session belongs to this work package and that its
+    # execution has ended, then continue that exact session. An adapter without it is treated as unable to resume.
 
 
 @dataclass(frozen=True)
@@ -115,6 +129,7 @@ class Launch:
     reasons: tuple[str, ...] = ()
     request_id: int = 0
     existing: bool = False
+    retry_after: datetime | None = None  # set when a retry was refused because the advised wait has not passed
 
 
 @dataclass
@@ -125,6 +140,7 @@ class _Run:
     status: RunStatus | None = None  # what the latest successful poll returned
     unconfirmed: bool = False  # the end was reported as unconfirmed; say so once
     poll_failed: bool = False  # the last poll raised; say so once
+    session: str | None = None  # the last session id recorded for this lease
 
 
 @cache
@@ -135,9 +151,11 @@ def _providers() -> dict[str, str]:
 class Broker:
     """env is the live mapping the broker checks at every launch, normally os.environ. It is never copied or logged."""
 
-    def __init__(self, store: Store, adapters: Mapping[str, Adapter], *, env: Mapping[str, str], auth: Callable[[str], AuthReading]) -> None:
-        self._store, self._adapters, self._env, self._auth = store, dict(adapters), env, auth
+    def __init__(self, store: Store, adapters: Mapping[str, Adapter], *, env: Mapping[str, str], auth: Callable[[str], AuthReading],
+                 backoff: BackoffPolicy | None = None) -> None:
+        self._store, self._adapters, self._env, self._auth, self._backoff = store, dict(adapters), env, auth, backoff
         self._pending: dict[int, LaunchRequest] = {}  # request id -> request, held until its process starts
+        self._resumes: dict[int, str] = {}  # request id -> the session to resume instead of starting a new one
         self._runs: dict[int, _Run] = {}  # lease id -> what this broker needs to act on the lease
         self._refusals: dict[int, str] = {}
         self.epoch = store.begin_session()
@@ -146,6 +164,9 @@ class Broker:
     # ---- launching ------------------------------------------------------------------------------
 
     def launch(self, request: LaunchRequest) -> Launch:
+        return self._launch(request, None)
+
+    def _launch(self, request: LaunchRequest, resume: str | None) -> Launch:
         provider = _providers().get(request.role)
         if provider is None:
             raise ValueError(f"unknown role: {request.role!r}")
@@ -164,6 +185,8 @@ class Broker:
             return Launch("denied", reasons=(out.reason or "",), request_id=out.request_id, existing=out.existing)
         if not out.existing:
             self._pending[out.request_id] = request
+            if resume is not None:
+                self._resumes[out.request_id] = resume
         self._start_reserved()
         lease = self._store.lease_for_request(out.request_id)
         if lease is None:
@@ -219,6 +242,7 @@ class Broker:
 
     def _start(self, lease: Lease) -> None:
         request = self._pending.pop(lease.request_id, None)
+        session = self._resumes.pop(lease.request_id, None)
         if request is None:
             self._store.note(lease.root_id, lease.lease_id, "broker-request-lost", work_package=lease.work_package)
             self._store.release(lease.lease_id, lease.fencing_token, "blocked", termination_confirmed=True)  # nothing was started
@@ -226,7 +250,7 @@ class Broker:
         adapter, token = self._adapters[lease.provider], lease.fencing_token
         self._store.transition(lease.lease_id, token, "starting")
         try:
-            handle = adapter.start(lease, request)
+            handle = adapter.resume(lease, request, session) if session is not None else adapter.start(lease, request)  # type: ignore[attr-defined]
             if not isinstance(handle, str) or not handle:
                 raise ValueError("the adapter returned no handle")
         except LaunchRefused as exc:
@@ -324,11 +348,85 @@ class Broker:
                 continue
             run.poll_failed = False
             run.status = status
+            self._note_session(lease, run, status)
             if status.state in ("exited", "failed"):  # any other status, including one this broker does not know, is not an end
-                _, released = self._end(lease, run, "completed" if status.state == "exited" and status.exit_code == 0 else "failed")
+                final = "completed" if status.state == "exited" and status.exit_code == 0 else "failed"
+                kind = status.failure if final != "completed" and status.failure in FAILURE_KINDS else None
+                _, released = self._end(lease, run, "blocked" if kind in ("auth", "quota") else final)  # not retried: the owner must act first
                 if released:
+                    if kind is not None:
+                        self._note_failure(lease, kind, status)
                     done.append(released)
         return done + self._hand_back_stalled()
+
+    def _note_session(self, lease: Lease, run: _Run, status: RunStatus) -> None:
+        """Record the provider's session id when it first appears and when it changes, so a later retry can resume that exact session."""
+        session = status.session
+        if isinstance(session, str) and ID_RE.fullmatch(session) and session != run.session:
+            run.session = session
+            self._store.note(lease.root_id, lease.lease_id, "broker-session", session=session)
+
+    def _note_failure(self, lease: Lease, kind: str, status: RunStatus) -> None:
+        """Record why a run failed and what a retry may do: the advised time to wait, or the reason retries stop."""
+        retry_after: datetime | None = None
+        stop: str | None = kind if kind in ("auth", "quota") else None
+        if stop is None and self._backoff is None:
+            stop = "no-policy"
+        elif stop is None:
+            now = self._store.now()
+            waits = sum(1 for e in self._store.events(lease.root_id) if e["kind"] == "broker-failure"
+                        and e["payload"].get("failure") == "rate-limit" and e["payload"].get("work_package") == lease.work_package)
+            until = status.rate_limited_until
+            asked = Fraction((until - now) // MICROSECOND, 60_000_000) if isinstance(until, datetime) and until.tzinfo is not None and until > now else None
+            deadline = self._store.root_deadline(lease.root_id)
+            left = None if deadline is None else max(Fraction(0), Fraction((deadline - now) // MICROSECOND, 60_000_000))
+            try:
+                delay = retry_delay(self._backoff, waits, provider_wait=asked, remaining_root=left)
+            except BackoffExhausted:
+                stop = "exhausted"
+            except NoTimeToWait:
+                stop = "no-time"
+            else:
+                retry_after = now + timedelta(microseconds=int(delay * 60_000_000))
+        self._store.note(lease.root_id, lease.lease_id, "broker-failure", failure=kind, work_package=lease.work_package,
+                         retry_after=retry_after.isoformat() if retry_after else None, stop=stop)
+
+    # ---- retry and resume -----------------------------------------------------------------------
+
+    def retry(self, prior_lease_id: int, request: LaunchRequest) -> Launch:
+        """Relaunch the work package of a lease that ended without completing (failed, timed out, cancelled or blocked). It takes a slot and
+        passes preflight like any launch. It is refused while the prior execution holds its slot (active or unknown), for another work
+        package, after a completed lease, after the policy said stop, and until the advised wait has passed. When the adapter can resume and
+        the prior lease recorded a session, the same role continues that exact session; otherwise a new invocation starts."""
+        try:
+            prior = self._store.get_lease(prior_lease_id)
+        except UnknownLease:
+            return self._retry_refused(None, "retry-unknown-lease")
+        if prior.holds_slot:
+            return self._retry_refused(prior, "retry-prior-active")
+        if (prior.root_id, prior.work_package) != (request.root_id, request.work_package):
+            return self._retry_refused(prior, "retry-other-work-package")
+        if prior.final_state == "completed":
+            return self._retry_refused(prior, "retry-prior-completed")
+        events = self._store.lease_events(prior.lease_id)
+        failures = [e["payload"] for e in events if e["kind"] == "broker-failure"]
+        if failures and failures[-1].get("stop"):
+            return self._retry_refused(prior, f"retry-stopped:{failures[-1]['stop']}")
+        if failures and failures[-1].get("retry_after"):
+            after = datetime.fromisoformat(failures[-1]["retry_after"])
+            if after > self._store.now():
+                return self._retry_refused(prior, "retry-backing-off", after)
+        sessions = [e["payload"]["session"] for e in events if e["kind"] == "broker-session"]
+        resume = sessions[-1] if sessions and request.role == prior.role and callable(getattr(self._adapters.get(prior.provider), "resume", None)) else None
+        out = self._launch(request, resume)
+        if not out.existing and out.status not in ("blocked", "denied"):
+            self._store.note(prior.root_id, out.lease.lease_id if out.lease else None, "broker-retry", prior=prior.lease_id,
+                             mode="resume" if resume is not None else "new")
+        return out
+
+    def _retry_refused(self, prior: Lease | None, reason: str, retry_after: datetime | None = None) -> Launch:
+        self._store.note(prior.root_id if prior else None, prior.lease_id if prior else None, "broker-retry-refused", reason=reason)
+        return Launch("blocked", reasons=(reason,), retry_after=retry_after)
 
     def _holds(self, lease: Lease, run: _Run) -> bool:
         """False, and the lease is dropped, when someone else holds a newer fencing token: this broker must not touch it."""
