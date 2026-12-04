@@ -42,7 +42,7 @@ class CliOnlyTests(unittest.TestCase):
 
     def test_credential_variables_are_named_only_in_the_module_that_strips_them(self) -> None:
         for path in SOURCES:
-            if path.name == "argv.py":
+            if path == ROOT / "hivesos" / "argv.py":
                 continue
             for n in ast.walk(tree(path)):
                 if isinstance(n, ast.Constant) and isinstance(n.value, str):

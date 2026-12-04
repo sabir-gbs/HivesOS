@@ -91,7 +91,8 @@
    "paths": [
     "hivesos/isolation.py",
     "hivesos/workspace.py",
-    "hivesos/evidence.py"
+    "hivesos/evidence.py",
+    "hivesos/computeruse.py"
    ],
    "content": [
     {

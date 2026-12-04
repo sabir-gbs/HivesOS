@@ -85,7 +85,8 @@ These are planned budgets for approval, not measurements. A retry needs new auth
 
 ## Sequence
 
-1. Audit round 1 on the frozen snapshot, then fixes. Live runs use the audited code.
+1. Audit round 1 on the frozen snapshot, then fixes. Live runs use the audited code. Round 1 scored Opus 69, Sol 54, judge 57 (FAIL against 90). The 14 judge-approved findings are fixed with their locked evals passing. M-06, M-07 and M-13 await revised evals.
+   Since the M-12 fix, `CliAdapter` refuses every real client launch with `process-tree-control-unverified` until a platform's process-tree control is qualified. So T1 RT-19 and every T2 and T3 eval that starts a client wait for that qualification. T0 and the blocked-launch parts of RT-17 and RT-27 do not.
 2. Build P1 to P5 on fakes, with tests and mutation runs (no quota).
 3. T0: the twelve local evals on macOS and Linux, RT-26 also on Windows. Expected LIVE_PASS without quota.
 4. T1: RT-17, RT-27, RT-19. Status commands and blocked launches, plus one benign call per provider for RT-19.

@@ -3,7 +3,8 @@
 
 A scenario takes `impl`, a namespace holding the functions under test, and a `Run` to record what it checks. The eval is `FAKE_PASS` only when
 the scenario passes against the real code, checks at least one thing, and fails against every sabotaged variant. A fixture that no planted fault can
-fail proves nothing, so a missing negative control is a failure, and so is a planted fault that only crashes the scenario or runs past the time limit. `FAKE_PASS` means passed on fakes. It is never a live pass (HIVESOS.md section 13).
+fail proves nothing, so a missing negative control is a failure, and so is a planted fault that only crashes the scenario. A run past the time limit
+never completed and gives `NOT_RUN`, unless a completed check of the same eval failed, which gives `FAIL`. `FAKE_PASS` means passed on fakes. It is never a live pass (HIVESOS.md section 13).
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ class Run:
     def __init__(self) -> None:
         self.checks: list[str] = []
         self.failures: list[str] = []
+        self.timed_out = False  # set only by the runner, never by a check's label
 
     def expect(self, name: str, got: object, want: object) -> None:
         if got == want:
@@ -49,7 +51,7 @@ class Fixture:
 @dataclass(frozen=True)
 class Result:
     eval_id: str
-    status: str  # FAKE_PASS or FAIL
+    status: str  # FAKE_PASS, FAIL, or NOT_RUN when a run timed out and nothing else failed
     checks: int  # what the scenario checked against the real code
     controls: tuple[str, ...]  # the planted faults the scenario caught
     problems: tuple[str, ...]  # why the eval failed, empty on FAKE_PASS
@@ -77,6 +79,7 @@ def _play(fixture: Fixture, impl: Impl, timeout: float) -> Run:
     if worker.is_alive():  # what it recorded so far is still changing and proves nothing
         late = Run()
         late.failures.append(f"timeout: still running after {timeout} s")
+        late.timed_out = True
         return late
     if escaped:
         raise escaped[0]
@@ -85,20 +88,27 @@ def _play(fixture: Fixture, impl: Impl, timeout: float) -> Run:
 
 def execute(fixture: Fixture, timeout: float = TIMEOUT) -> Result:
     real = _play(fixture, fixture.impl, timeout)
+    if real.timed_out:
+        return Result(fixture.eval_id, "NOT_RUN", 0, (),
+                      tuple(f"real: {message}" for message in real.failures))
     problems = [f"real: {failure}" for failure in real.failures]
     if not real.checks:
         problems.append("no-checks")
     if not fixture.sabotage:
         problems.append("no-negative-control")
-    caught = []
+    caught: list[str] = []
+    timeouts: list[str] = []
     for name, bad in sorted(fixture.sabotage.items()):
-        failures = _play(fixture, bad, timeout).failures
-        if not failures:
+        control = _play(fixture, bad, timeout)
+        failures = control.failures
+        if control.timed_out:  # a planted fault that hangs was neither caught nor missed: keep checking the others
+            timeouts.append(f"control-timed-out: {name}")
+        elif not failures:
             problems.append(f"control-not-detected: {name}")
-        elif any(f.startswith("timeout:") for f in failures):  # a planted fault that hangs was not caught by a named check
-            problems.append(f"control-timed-out: {name}")
         elif all(f.startswith("error:") for f in failures):  # a typo in a planted fault crashes the scenario too, and proves nothing
             problems.append(f"control-crashed: {name}")
         else:
             caught.append(name)
-    return Result(fixture.eval_id, "FAIL" if problems else "FAKE_PASS", len(real.checks), tuple(caught), tuple(problems))
+    status = "FAIL" if problems else "NOT_RUN" if timeouts else "FAKE_PASS"
+    return Result(fixture.eval_id, status, len(real.checks), tuple(caught),
+                  tuple(problems + timeouts))

@@ -6,8 +6,8 @@ A request goes through four gates, in this order:
    or routing variable, when the provider's auth reading has a blocker or cannot be read, when the task carries a secret,
    when it asks to bypass approvals, when it declares an external side effect, or when its provider has no adapter.
    A block names what was found and never a value (section 4.2). The auth reading comes from the `auth` callable the
-   caller supplies and is asked for at every launch, so a cache belongs in the caller: `hivesos.auth.session_reader` reads each
-   provider once per session.
+   caller supplies and is asked for at every launch, so a cache belongs in the caller: `hivesos.auth.session_reader` keeps a clean
+   reading for 60 seconds and reads again after a block or an auth failure.
 2. The store. It grants, queues or denies the request atomically under the caps, the depth limit and the idempotency key.
 3. The adapter. A process is started only for a granted lease, and its handle is recorded in the store at once.
 4. Release. A slot is freed only after the adapter confirms that the whole process tree ended (section 5).
@@ -59,11 +59,11 @@ from functools import cache
 from typing import Callable, Literal, Mapping, Protocol
 
 from hivesos import argv, redact
-from hivesos.auth import AuthReading, is_reason
+from hivesos.auth import CLAUDE_SUBSCRIPTION, CODEX_SUBSCRIPTION, AuthReading, is_reason
 from hivesos.backoff import BackoffExhausted, BackoffPolicy, NoTimeToWait, retry_delay
 from hivesos.budget import LaunchBlocked, effective_budget
 from hivesos.capacity import CapacityPolicy, is_work_role
-from hivesos.computeruse import ComputerUse, host_platform
+from hivesos.computeruse import ComputerUse, claim_surface, host_platform
 from hivesos.proctree import Termination
 from hivesos.registry import load_roles
 from hivesos.store import HARD_CEILING, ID_RE, PROVIDER_SCOPE, InvalidTransition, Lease, StaleFence, Store, UnknownLease
@@ -181,6 +181,8 @@ class Broker:
         if capacity is not None:
             for provider in self._adapters:
                 store.set_limit(f"quota:{provider}", capacity.unknown_quota_cap)
+        for verified in self._computer_use.adapters:  # one live user per verified surface, whoever builds the request (section 4)
+            claim_surface(store, verified.surface)
 
     # ---- launching ------------------------------------------------------------------------------
 
@@ -209,7 +211,7 @@ class Broker:
             self._pending[out.request_id] = request
             if resume is not None:
                 self._resumes[out.request_id] = resume
-        self._start_reserved()
+        self._start_reserved(checked_request_id=out.request_id if out.status == "granted" and not out.existing else None)
         lease = self._store.lease_for_request(out.request_id)
         if lease is None:
             return Launch("queued", request_id=out.request_id, existing=out.existing)
@@ -286,9 +288,13 @@ class Broker:
             reading = self._auth(provider)
         except Exception:  # a reader that fails is an unknown mode, and unknown means blocked
             return [unreadable]
-        if not isinstance(reading, AuthReading) or reading.provider != provider:
+        if not isinstance(reading, AuthReading) or reading.provider != provider or not isinstance(reading.blockers, tuple):
             return [unreadable]
-        return [r if is_reason(provider, r) else unreadable for r in reading.blockers]
+        reasons = [r if is_reason(provider, r) else unreadable for r in reading.blockers]
+        expected = {"claude-code": CLAUDE_SUBSCRIPTION, "codex": CODEX_SUBSCRIPTION}.get(provider)
+        if reading.mode != expected and not any(r.startswith(f"auth-mode:{provider}:") for r in reasons):
+            reasons.insert(0, unreadable)  # a mode that is not the subscription is never admitted on an empty list (audit finding M-10)
+        return reasons
 
     @staticmethod
     def _status(lease: Lease) -> Literal["started", "start-refused", "start-unknown", "ended"]:
@@ -296,9 +302,10 @@ class Broker:
             return "start-refused" if lease.handle is None else "ended"
         return "start-unknown" if lease.state in ("reserved", "starting", "reconciling") else "started"
 
-    def _start_reserved(self) -> None:
+    def _start_reserved(self, *, checked_request_id: int | None = None) -> None:
         """Start a process for every lease that was granted and has none. Each lease is tried once per call, so a start that
-        fails to move its lease out of `reserved` cannot spin the broker."""
+        fails to move its lease out of `reserved` cannot spin the broker. Every reservation is checked again just before its start
+        (audit finding M-09), except the one request `launch` checked a moment ago, and that exemption is used at most once."""
         tried: set[int] = set()
         again = True
         while again:
@@ -306,9 +313,26 @@ class Broker:
             for lease in self._store.live_leases():
                 if lease.state == "reserved" and lease.epoch == self.epoch and lease.lease_id not in tried:
                     tried.add(lease.lease_id)
-                    self._start(lease)
+                    fresh, checked_request_id = lease.request_id == checked_request_id, None
+                    if fresh or not self._blocked_at_dispatch(lease):
+                        self._start(lease)
                     again = True
                     break
+
+    def _blocked_at_dispatch(self, lease: Lease) -> bool:
+        """Preflight again for a reservation about to start. A hazard found now ends the reservation as blocked, and nothing starts."""
+        request = self._pending.get(lease.request_id)
+        if request is None:
+            return False  # _start reports the lost request
+        reasons = self._blockers(request, lease.provider)
+        if not reasons:
+            return False
+        self._pending.pop(lease.request_id, None)
+        self._resumes.pop(lease.request_id, None)
+        self._store.note(lease.root_id, lease.lease_id, "broker-launch-blocked", work_package=lease.work_package, attempt=request.attempt,
+                         role=lease.role, reasons=reasons)
+        self._store.release(lease.lease_id, lease.fencing_token, "blocked", termination_confirmed=True)  # nothing was started
+        return True
 
     def _start(self, lease: Lease) -> None:
         request = self._pending.pop(lease.request_id, None)
@@ -423,6 +447,8 @@ class Broker:
                 final = "completed" if status.state == "exited" and status.exit_code == 0 else "failed"
                 kind = status.failure if final != "completed" and status.failure in FAILURE_KINDS else None
                 _, released = self._end(lease, run, "blocked" if kind in ("auth", "quota") else final)  # not retried: the owner must act first
+                if kind == "auth" and callable(getattr(self._auth, "forget", None)):
+                    self._auth.forget(lease.provider)  # type: ignore[attr-defined]  # the next launch reads the login again
                 if released:
                     if kind is not None:
                         self._note_failure(lease, kind, status)

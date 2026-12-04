@@ -45,6 +45,7 @@ from hivesos.proctree import WINDOWS, ProcError, start
 CLAUDE = "claude-code"  # provider names are the registry's
 CODEX = "codex"
 TIMEOUT = 30.0
+READING_TTL = 60.0  # seconds a clean auth reading is kept (owner decision 2026-12-04)
 MAX_OUTPUT = 65536  # bytes kept from each stream
 CLAUDE_METHODS = frozenset({"none", "claude.ai", "oauth_token", "api_key", "api_key_helper", "third_party"})  # documented authMethod values
 CLAUDE_SUBSCRIPTION = "claude.ai"
@@ -302,20 +303,28 @@ def read_codex(codex: str, *, env: Mapping[str, str], home: str | Path, run: Run
 
 
 def session_reader(*, claude: str | None, codex: str | None, env: Mapping[str, str], home: str | Path, project_dir: str | Path | None = None,
-                   run: Runner = run_cli, windows: bool = WINDOWS, timeout: float = TIMEOUT) -> Callable[[str], AuthReading]:
-    """The `auth` callable for `Broker`: each provider is read on its first launch and the reading is kept for the session.
-    claude and codex are the absolute paths of the installed clients, or None when one is missing, which reads as unreadable and runs nothing.
-    shortcut: a login or setting changed during the session is seen only by the next session's reader; upgrade by re-reading at an interval."""
-    kept: dict[str, AuthReading] = {}
+                   run: Runner = run_cli, windows: bool = WINDOWS, timeout: float = TIMEOUT, ttl: float = READING_TTL,
+                   clock: Callable[[], float] = time.monotonic) -> Callable[[str], AuthReading]:
+    """The `auth` callable for `Broker`. A clean reading is kept for `ttl` seconds; a blocked reading is never kept, so a launch after a block
+    reads again; `forget(provider)` drops a kept reading (the broker calls it when a run fails for an auth reason). The owner chose 60 s
+    on 2026-12-04 (audit escalation M-11). claude and codex are the absolute paths of the installed clients, or None when one is missing,
+    which reads as unreadable and runs nothing. A reader that raises keeps nothing."""
+    kept: dict[str, tuple[float, AuthReading]] = {}
 
     def read(provider: str) -> AuthReading:
-        if provider not in kept:  # a reader that raises keeps nothing, so the next launch reads again
-            if provider == CLAUDE and claude:
-                kept[provider] = read_claude(claude, env=env, home=home, project_dir=project_dir, run=run, windows=windows, timeout=timeout)
-            elif provider == CODEX and codex:
-                kept[provider] = read_codex(codex, env=env, home=home, run=run, timeout=timeout)
-            else:
-                kept[provider] = AuthReading(provider, "unreadable", (f"auth-mode:{provider}:unreadable",))
-        return kept[provider]
+        hit = kept.get(provider)
+        if hit is not None and clock() - hit[0] < ttl:
+            return hit[1]
+        kept.pop(provider, None)
+        if provider == CLAUDE and claude:
+            reading = read_claude(claude, env=env, home=home, project_dir=project_dir, run=run, windows=windows, timeout=timeout)
+        elif provider == CODEX and codex:
+            reading = read_codex(codex, env=env, home=home, run=run, timeout=timeout, windows=windows)
+        else:
+            return AuthReading(provider, "unreadable", (f"auth-mode:{provider}:unreadable",))
+        if reading.ok:
+            kept[provider] = (clock(), reading)
+        return reading
 
+    read.forget = lambda provider: kept.pop(provider, None)  # type: ignore[attr-defined]
     return read

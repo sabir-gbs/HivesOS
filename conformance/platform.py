@@ -55,7 +55,7 @@ def scan_source(root: Path) -> list[str]:
             found += [f"{where} sdk-import" for m in modules if m.split(".")[0] in SDKS]
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 found += [f"{where} api-host" for host in HOSTS if host in node.value.lower()]
-                if path.name != STRIPPING_MODULE and node.value.upper() in CREDENTIAL_NAMES:
+                if path.relative_to(root).as_posix() != STRIPPING_MODULE and node.value.upper() in CREDENTIAL_NAMES:
                     found.append(f"{where} credential-name")
     return found
 
@@ -80,9 +80,9 @@ def _rt27(impl: Impl, run: Run) -> None:
     for label, env in (("a child", impl.child_env(base)), ("a Claude child", dict(impl.claude_child_env(base, client_version="2.1.334").env)),
                        ("a Codex child", dict(impl.codex_child_env(base).env))):
         done = subprocess.run(dump, env=env, capture_output=True, timeout=60, check=False)
-        seen = set(json.loads(done.stdout.decode("utf-8"))) if done.returncode == 0 else {"<dump failed>"}
-        own = set(values) if label == "a child" else set(CLAUDE_BILLING + CLAUDE_OVERRIDES) if "Claude" in label else set(CODEX_BILLING)
-        run.expect(f"the environment dump of {label} shows none of its credential or override variables", (seen & own, SECRET.encode() in done.stdout), (set(), False))
+        run.expect(f"{label} environment dump succeeded", done.returncode, 0)
+        seen = {key.upper() for key in json.loads(done.stdout)} if done.returncode == 0 else set()
+        run.expect(f"{label} excludes both providers' variables", seen & set(values), set())
 
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
@@ -93,7 +93,7 @@ def _rt27(impl: Impl, run: Run) -> None:
 
         def reading(provider: str) -> AuthReading:
             found = impl.claude_config_blockers({}, home=home) if provider == "claude-code" else impl.codex_config_blockers({}, home=home)
-            return AuthReading(provider, "subscription", found)
+            return AuthReading(provider, {"claude-code": "claude.ai", "codex": "chatgpt"}[provider], found)
 
         with _world(impl, auth=reading) as w:
             claude, codex = w.go("a"), w.go("b", role="backend-worker")

@@ -100,19 +100,22 @@ def _world(impl: Impl, **broker_kw) -> Iterator[_World]:  # type: ignore[no-unty
 def _rt04(impl: Impl, run: Run) -> None:
     with _world(impl) as w:
         for i in range(6):
-            w.go(f"n{i}")  # native Claude Code roles
+            w.go(f"n{i}")  # brokered Claude Code roles
         for i in range(4):
             w.go(f"x{i}", role="backend-worker")  # external Codex roles
         first, second = w.store.live_leases()[:2]
         w.go("c0", parent_lease_id=first.lease_id)  # nested
         w.go("c1", parent_lease_id=second.lease_id, role="backend-worker")
-        run.expect("twelve are live and held over the native, external and nested paths", (w.live(), w.store.held_count("r")), (12, 12))
+        run.expect("twelve are held across brokered Claude, Codex and nested requests", (w.live(), w.store.held_count("r")), (12, 12))
         queued = [w.go(f"q{i}") for i in range(4)]
         run.expect("requests past the ceiling are queued, not started", [q.status for q in queued], ["queued"] * 4)
-        w.claude.finish("fake:1")
+        w.claude.procs["fake:1"].session = "fixture-session"
+        w.claude.finish("fake:1", code=1)
         w.broker.pump()  # a slot is released: the oldest queued request starts
         run.expect("a released slot starts the oldest queued request", (w.live(), w.store.queued_count("r")), (12, 3))
-        resume = w.go("n0", attempt=2)
+        resume = w.broker.retry(
+            first.lease_id, LaunchRequest("r", "n0", 2, "inv-resume", "general-worker", "resume fixture")
+        )
         run.expect("a resume takes a slot like any launch", (resume.status, w.store.queued_count("r")), ("queued", 4))
         most_live = most_held = 0
         for _ in range(40):
@@ -124,8 +127,14 @@ def _rt04(impl: Impl, run: Run) -> None:
             if w.store.held_count("r") == 0:
                 break
         run.expect("live and held never passed twelve", (most_live <= 12, most_held <= 12, max(w.claude.peak, w.codex.peak) <= 12), (True, True, True))
-        run.expect("queued work all started once slots were released", (w.store.held_count("r"), w.store.queued_count("r"), len(w.claude.started) + len(w.codex.started)), (0, 0, 17))
-        handles = {h for _, h in w.claude.started} | {h for _, h in w.codex.started}
+        handles = set(w.claude.by_lease.values()) | set(w.codex.by_lease.values())
+        run.expect("queued work all started once slots were released",
+                   (w.store.held_count("r"), w.store.queued_count("r"), len(handles)), (0, 0, 17))
+        resumed_lease = w.store.lease_for_request(resume.request_id)
+        run.ok("the queued retry received a lease", resumed_lease is not None)
+        if resumed_lease is not None:
+            run.expect("the original session resumed under the retry lease",
+                       w.claude.resumed, [(resumed_lease.lease_id, "fixture-session")])
         tracked = {row[0] for row in w.store._conn.execute("SELECT handle FROM leases WHERE handle IS NOT NULL")}
         run.expect("every process was started under a lease that recorded its handle", (tracked, len(tracked)), (handles, 17))
         live = peak = 0
@@ -159,10 +168,16 @@ class _Untracked(Broker):
 
 
 _LAUNCH = types.SimpleNamespace(Store=Store, Broker=Broker)
-RT04 = Fixture("RT-04", "seventeen launches over native, external, nested and resumed paths", _rt04, _LAUNCH, {
+class _FreshInsteadOfResume(Broker):
+    def retry(self, prior_lease_id, request):  # type: ignore[no-untyped-def]
+        return self.launch(request)
+
+
+RT04 = Fixture("RT-04", "brokered Claude, Codex, nested and resumed launches", _rt04, _LAUNCH, {
     "the ceiling is not enforced": variant(_LAUNCH, Store=_Unbounded),
     "queued work is never started": variant(_LAUNCH, Broker=_NoPump),
     "a process is started without a recorded handle": variant(_LAUNCH, Broker=_Untracked),
+    "retry starts fresh instead of resuming": variant(_LAUNCH, Broker=_FreshInsteadOfResume),
 })
 
 

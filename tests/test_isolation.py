@@ -484,6 +484,19 @@ class StageTests(unittest.TestCase):
         (self.dest / "b.txt").unlink()
         self.assertEqual(staged.verify(), ["a.txt", "b.txt", "new.txt"])
 
+    def test_verify_reports_an_added_file_it_cannot_read(self) -> None:
+        staged = self.stage([(self.source("a.txt", b"one"), "a.txt")], self.dest, ENV)
+        (self.dest / "new.txt").write_bytes(b"added")
+        real = Path.read_bytes
+
+        def read(path: Path) -> bytes:
+            if path.name == "new.txt":
+                raise PermissionError("denied")
+            return real(path)
+
+        with patch.object(Path, "read_bytes", read):  # audit finding M-15
+            self.assertEqual(staged.verify(), ["new.txt"])
+
     def test_verify_lists_names_in_order_however_many_changed(self) -> None:
         names = [f"f{i:02d}.txt" for i in range(12)]
         staged = self.stage([(self.source(n, b"one"), n) for n in names], self.dest, ENV)

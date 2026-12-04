@@ -20,8 +20,10 @@ Known limits (shortcuts), each with its upgrade path:
 - shortcut: only processes this adapter started are polled, cancelled or located as alive. A process an earlier broker started reads as
   `unverified` while its group may live (operator-required), and as `gone` only where the empty process group proves it (POSIX). Upgrade:
   a named job (Windows) and a reattach that rebuilds the tree from the recorded group.
-- shortcut: Codex starts its shell-tool children in their own session, so ending the process group on macOS and Linux does not reach them.
-  Upgrade: track those children through the platform adapter.
+- Codex starts its shell-tool children in their own session, so ending the process group on macOS and Linux does not reach them, and a
+  Windows child can escape the job before it is assigned. So no platform is in TREE_CONTROL_QUALIFIED and every launch is refused with
+  `process-tree-control-unverified` (audit finding M-12). Upgrade: track those children through the platform adapter, qualify it, then add
+  the platform.
 - shortcut: no `resume` yet, so the broker treats both providers as unable to resume and every session is ephemeral. Upgrade: add the
   documented resume forms to `hivesos.argv` with their ApiReference records.
 """
@@ -38,6 +40,7 @@ from typing import Callable, Mapping, Sequence
 from hivesos import argv as cli
 from hivesos import proctree
 from hivesos.broker import LaunchRefused, LaunchRequest, Presence, RunStatus
+from hivesos.computeruse import host_platform
 from hivesos.proctree import ProcError, Termination
 from hivesos.store import Lease
 
@@ -45,6 +48,10 @@ CLAUDE = "claude-code"
 CODEX = "codex"
 MAX_READ = 1 << 20  # bytes read from the output file per poll
 CLAUDE_AUTH = frozenset({"authentication_failed", "oauth_org_not_allowed", "account_on_hold"})
+# Platforms where proctree's whole-tree control is qualified (immediate Windows children, a separate-session POSIX descendant, a held lease on
+# an uncertain end). None yet, so every launch is refused (audit finding M-12, owner decision 2026-12-04: fail closed). There is deliberately
+# no argument that vouches for a controller: a platform is added here, by a reviewed change, once its qualification evals pass.
+TREE_CONTROL_QUALIFIED: frozenset[str] = frozenset()
 
 Choose = Callable[[LaunchRequest], "tuple[str, str]"]  # the exact model and effort for a request, from the catalog
 
@@ -112,8 +119,13 @@ class CliAdapter:
     # ---- the adapter interface ------------------------------------------------------------------------
 
     def start(self, lease: Lease, request: LaunchRequest) -> str:
+        if host_platform() not in TREE_CONTROL_QUALIFIED:  # nothing has started, so the refusal is certain
+            raise LaunchRefused("process-tree-control-unverified")
         handle = f"{self.provider}:{lease.lease_id}"
-        argv = self._argv(request)  # an ArgvError here starts nothing and reaches the broker as a failed start
+        try:
+            argv = self._argv(request)
+        except cli.ArgvError as exc:  # nothing has started, so this is certain: a refused launch, never an unknown one
+            raise LaunchRefused("the call cannot be built: ArgvError") from exc
         folder = self._run_dir / f"lease-{lease.lease_id}"
         try:
             folder.mkdir(parents=True, exist_ok=False)  # a lease that already has a folder already has a process
@@ -132,7 +144,9 @@ class CliAdapter:
     def poll(self, handle: str) -> RunStatus:
         run = self._runs[handle]  # KeyError: not started here
         code = run.tree.poll()  # read the code first, so every line written before the exit is read below
-        self._read(run)
+        drained = self._read(run, final=code is not None)
+        if code is not None and not drained:  # output is still waiting to be read: the end is not known yet (audit finding M-14)
+            return RunStatus("running", last_event=run.last_event, session=run.session)
         if code is not None:
             (run.folder / "stdin").unlink(missing_ok=True)  # the task text is not kept once the process is gone
         if run.failed or (code not in (None, 0) and run.failure is not None):  # a named cause and a failed exit end in error even without a result
@@ -157,16 +171,23 @@ class CliAdapter:
 
     # ---- reading the events -----------------------------------------------------------------------------
 
-    def _read(self, run: _Run) -> None:
+    def _read(self, run: _Run, *, final: bool) -> bool:
+        """Read the events added since the last poll, at most MAX_READ bytes. True when nothing is left unread. On the final read of
+        an ended process, a last line with no newline is read too."""
         try:
             with open(run.folder / "stdout", "rb") as f:
                 f.seek(run.offset)
-                chunk = f.read(MAX_READ)
+                chunk = f.read(MAX_READ + 1)  # one byte more says whether anything is left
         except FileNotFoundError:
-            return
+            return True
+        drained = len(chunk) <= MAX_READ
+        chunk = chunk[:MAX_READ]
         run.offset += len(chunk)
         lines = (run.partial + chunk).split(b"\n")
         run.partial = lines.pop()
+        if final and drained and run.partial:
+            lines.append(run.partial)
+            run.partial = b""
         events = []
         for line in lines:
             try:
@@ -180,6 +201,7 @@ class CliAdapter:
         for event in events:
             run.seen.append(event["type"])
             (self._claude if self.provider == CLAUDE else self._codex)(run, event)
+        return drained
 
     @staticmethod
     def _kind(run: _Run, kind: str) -> None:

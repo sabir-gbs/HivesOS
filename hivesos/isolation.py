@@ -187,7 +187,7 @@ def _digests(root: Path) -> dict[str, str]:
             try:
                 out[name] = hashlib.sha256(real.read_bytes()).hexdigest()
             except OSError:
-                continue  # absent from the digests, so it differs from the manifest and is reported
+                out[name] = "<unreadable>"  # never a hex digest, so it differs from the manifest whether the file is old or added (M-15)
         else:
             out[name] = f"<{kind}>"
     return out

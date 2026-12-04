@@ -7,7 +7,7 @@ import types
 from conformance.runner import Fixture, Impl, Run, variant
 from conformance.runtime import _world
 from hivesos.broker import Broker
-from hivesos.computeruse import ComputerUse, VerifiedAdapter, claim_surface, evidence_only, host_platform, surface_scope
+from hivesos.computeruse import ComputerUse, VerifiedAdapter, evidence_only, host_platform, surface_scope
 from hivesos.store import Store
 from tests.fakes import pem
 from tests.records import evidence_record, finding_record
@@ -29,7 +29,7 @@ def _rt16(impl: Impl, run: Run) -> None:
 
     gate = impl.ComputerUse(host, (VerifiedAdapter(host, "main", "ev-fake-adapter"),))
     with _world(impl, computer_use=gate) as w:  # an authorized adapter is now verified
-        scope = impl.claim_surface(w.store, "main")
+        scope = (surface_scope("main"),)  # the caller only names the surface: the broker itself locks it (audit finding M-03)
         run.expect("without the surface lock Terra is blocked", w.go("n", role=TERRA).reasons, ("computer-use:no-surface-lock",))
         first, second = w.go("a", role=TERRA, resources=scope), w.go("b", role=TERRA, resources=scope)
         run.expect("with the adapter and the lock Terra starts, as Terra, and a second user of the surface waits", (first.status, first.lease.role, first.lease.provider, second.status), ("started", TERRA, "codex", "queued"))
@@ -47,6 +47,15 @@ class _NoGate(Broker):
         return [r for r in super()._blockers(request, provider) if not r.startswith("computer-use:")]
 
 
+class _NoSurfaceLock(Broker):
+    """A broker whose verified surfaces admit any number of users."""
+
+    def __init__(self, store, *args, **kwargs):  # type: ignore[no-untyped-def]
+        super().__init__(store, *args, **kwargs)
+        for verified in self._computer_use.adapters:
+            store.set_limit(surface_scope(verified.surface), 1000)
+
+
 class _AnyAdapter(ComputerUse):
     """A gate that treats every platform as verified and every launch as locked."""
 
@@ -54,11 +63,11 @@ class _AnyAdapter(ComputerUse):
         return []
 
 
-_COMPUTER = types.SimpleNamespace(Store=Store, Broker=Broker, ComputerUse=ComputerUse, claim_surface=claim_surface, evidence_only=evidence_only)
+_COMPUTER = types.SimpleNamespace(Store=Store, Broker=Broker, ComputerUse=ComputerUse, evidence_only=evidence_only)
 RT16 = Fixture("RT-16", "no verified GUI adapter, then an authorized Terra adapter", _rt16, _COMPUTER, {
     "Terra launches with no verified adapter": variant(_COMPUTER, Broker=_NoGate),
     "a gate that verifies nothing": variant(_COMPUTER, ComputerUse=_AnyAdapter),
-    "a surface is not locked": variant(_COMPUTER, claim_surface=lambda store, surface: (surface_scope(surface),)),
+    "a surface is not locked": variant(_COMPUTER, Broker=_NoSurfaceLock),
     "a Terra verdict is accepted": variant(_COMPUTER, evidence_only=lambda records, terra: []),
 })
 

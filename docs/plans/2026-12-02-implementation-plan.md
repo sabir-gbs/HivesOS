@@ -87,7 +87,7 @@ Nothing outside this repository changes before cutover, so rollback before cutov
 
 ## 9. Stage status
 
-Status uses the section 1 vocabulary. Component tests are not runtime evals: RT-01 to RT-27 all remain NOT_RUN until the fixture runner (S8) exists.
+Component tests and runtime evals have separate results. S8 recorded FAKE_PASS on fakes for RT-01 through RT-27. Live canaries belong to S9.
 
 | Stage | State | Evidence |
 |---|---|---|

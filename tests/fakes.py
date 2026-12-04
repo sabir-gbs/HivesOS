@@ -23,7 +23,7 @@ def pem(label: str, body: str = "AAAA", *, end: bool = True) -> str:
 
 def subscription(provider: str) -> AuthReading:
     """The reading of a provider that is signed in with the owner's subscription and has no overriding setting."""
-    return AuthReading(provider, "subscription")
+    return AuthReading(provider, {"claude-code": "claude.ai", "codex": "chatgpt"}.get(provider, "subscription"))
 
 
 @dataclass

@@ -16,7 +16,7 @@ def main(argv: list[str]) -> int:
         return 2
     known = fixtures()
     counts = {"FAKE_PASS": 0, "FAIL": 0, "NOT_RUN": 0}
-    for eval_id in wanted or EVAL_IDS:
+    for eval_id in (EVAL_IDS if require_all else (wanted or EVAL_IDS)):
         fixture = known.get(eval_id)
         if fixture is None:
             counts["NOT_RUN"] += 1

@@ -30,9 +30,9 @@ flowchart TB
 | Supervisor | Soft and idle health inspection that never ends a process for silence, a rate-limit pause that is not a stall, a hard budget that checkpoints, extends within the owner's bounded authorization and otherwise ends the lease as `timed-out`. State lives only in the store's events | 6 | Built on fake adapters (`hivesos/supervisor.py`). The checkpoint is a recorded decision point until the real adapters can checkpoint and resume. Isolation is planned |
 | Isolation | Platform-correct path containment, secret scan that names files and kinds and never values, staging of clean copies for read-only audit, proof that nothing was written | 4.1 | Built (`hivesos/isolation.py`). Nothing calls it yet: the audit runner (S6) will |
 | Workspace and integration | Audited base snapshot, worker copy of exactly that base, patches tied to the hash they were made on, one writer per file through store scopes, a merge that stops on any conflict and checks a merged candidate before it writes | 5.1 | Built (`hivesos/workspace.py`). Nothing calls it yet: the audit loop (S6) and the fixture runner (S8) will |
-| Provider adapters | One interface (discover, probe, start, poll, collect, cancel) over Claude Code, Codex and computer use | 4 | Argument builders (`hivesos/argv.py`), process-tree control (`hivesos/proctree.py`) and the `start`, `poll` and `cancel` interface with a fake are built. Real adapters are planned |
+| Provider adapters | One interface over Claude Code, Codex and computer use | 4 | The CLI slice implements start, poll, cancel and locate (`hivesos/adapters.py`) and is tested with stub executables. Live qualification, full process-tree containment, resume and Terra dispatch remain release gates. |
 | Evidence and evals | Hashed manifests, locked evals, independent replay | 7 | Canonical hashing, the eval lock, the manifest verifier (`hivesos/evidence.py`), finding admission, replay, negative controls and claim assessment (`hivesos/evals.py`) are built. The executor that runs a replay is not |
-| Audit loop and judges | Three rounds, ten criteria, adjudication, release receipt | 7, 8 | Scoring, the strict round barrier with regression reopening, the release gate and the immutable receipt are built (`hivesos/rounds.py`, `hivesos/receipt.py`), as are the security triggers, their fail-closed check, the security review gate and the receipt's security section (`hivesos/security.py`). Judge reconciliation is planned |
+| Audit loop and judges | Three rounds, ten criteria, adjudication, release receipt | 7, 8 | The round ledger, release receipt, security gate and judge reconciliation are component implementations. The end-to-end workflow remains planned. |
 | Profiles | software-engineering, content-writing, research-analysis, strategic-planning, computer-use, hybrid-project | 8, 9 | Planned |
 
 ## Decisions that shape the code
@@ -69,7 +69,6 @@ To keep that port straightforward, these are the contracts any implementation ho
 | Role registry, timeout policy, role catalog and record schemas, generated from the specification | `registry/`, `policies/`, `docs/roles.md`, `schemas/` |
 | Record validator: a strict subset of JSON Schema 2020-12 that refuses floats and any keyword it does not implement | `hivesos/schema.py` |
 | State store schema, triggers and fencing semantics | `hivesos/store.py` (`_SCHEMA`) |
-| Record schemas (planned) | `schemas/` |
 | Conformance tests: runtime evals RT-01 to RT-27 and the store rule tests | `HIVESOS.md` section 13, `tests/` |
 
 A Rust implementation must read the same files and state and pass the same conformance tests.

@@ -1051,6 +1051,23 @@ class FailureTests(FailureBase):
         self.assertEqual(self.failures(), [{"failure": "auth", "work_package": "auth", "retry_after": None, "stop": "auth"},
                                            {"failure": "quota", "work_package": "quota", "retry_after": None, "stop": "quota"}])
 
+    def test_an_auth_failure_makes_the_reader_forget_that_provider(self) -> None:
+        forgotten: list[str] = []
+
+        def reader(provider: str) -> AuthReading:
+            return self.readings.get(provider, subscription(provider))
+
+        reader.forget = forgotten.append  # type: ignore[attr-defined]
+        self.broker = Broker(self.store, {"claude-code": self.claude, "codex": self.codex}, env=self.env, auth=reader,
+                             backoff=BackoffPolicy(base=1, cap=4, max_waits=3))
+        self.fail_with("q", "quota")
+        self.fail_with("a", "auth")
+        self.assertEqual(forgotten, ["claude-code"])  # only an auth failure, and only its provider
+
+    def test_a_reader_without_forget_is_fine(self) -> None:
+        self.with_policy()
+        self.assertEqual(self.fail_with("a", "auth").final_state, "blocked")
+
     def test_a_failure_with_no_known_kind_is_a_plain_failure(self) -> None:
         self.with_policy()
         for kind in (None, "sulking", ""):
@@ -1419,6 +1436,50 @@ class CapacityTests(Base):
         self.assertEqual(self.broker.capacity_report()["claude-code"], {"status": "unknown", "quota": "unknown", "cap": None, "live": 0})
 
 
+class AuthModeTests(Base):
+    """Audit finding M-10: a reading whose mode is not the subscription blocks even when it lists no reason."""
+
+    def test_an_unknown_or_non_subscription_mode_with_no_reasons_blocks(self) -> None:
+        for mode in ("unreadable", "api_key", "subscription", ""):
+            with self.subTest(mode):
+                self.readings["claude-code"] = AuthReading("claude-code", mode)
+                out = self.go(f"w{len(self.claude.started)}{mode}")
+                self.assertEqual((out.status, out.reasons), ("blocked", ("auth-mode:claude-code:unreadable",)))
+        self.assertEqual(self.claude.started, [])
+
+    def test_the_subscription_mode_of_each_provider_starts(self) -> None:
+        self.readings["claude-code"] = AuthReading("claude-code", "claude.ai")
+        self.assertEqual(self.go("c").status, "started")
+        self.readings["codex"] = AuthReading("codex", "chatgpt")
+        self.assertEqual(self.go("x", role="backend-worker").status, "started")
+
+    def test_a_named_mode_reason_is_kept_and_not_doubled(self) -> None:
+        self.readings["claude-code"] = AuthReading("claude-code", "api_key", ("auth-mode:claude-code:api_key",))
+        self.assertEqual(self.go("k").reasons, ("auth-mode:claude-code:api_key",))
+
+
+class DispatchPreflightTests(Base):
+    """Audit finding M-09: a queued request is checked again when its process is about to start, since the environment may have changed while it waited."""
+
+    def test_a_hazard_that_appears_while_a_request_waits_blocks_its_start(self) -> None:
+        self.store.create_root("one", max_live=1)
+        first, queued = self.go("a", root="one"), self.go("b", root="one")
+        self.assertEqual(queued.status, "queued")
+        self.env["ANTHROPIC_API_KEY"] = "fixture"
+        self.claude.finish(first.lease.handle)
+        self.broker.pump()
+        lease = self.store.lease_for_request(queued.request_id)
+        self.assertEqual((lease.state, lease.holds_slot, len(self.claude.started)), ("blocked", False, 1))
+        self.assertEqual(self.payloads("broker-launch-blocked", root="one")[-1]["reasons"], ["billing-env:ANTHROPIC_API_KEY"])
+
+    def test_a_clean_queued_request_still_starts(self) -> None:
+        self.store.create_root("one", max_live=1)
+        first, queued = self.go("a", root="one"), self.go("b", root="one")
+        self.claude.finish(first.lease.handle)
+        self.broker.pump()
+        self.assertEqual((self.store.lease_for_request(queued.request_id).state, len(self.claude.started)), ("running", 2))
+
+
 class ComputerUseTests(Base):
     """RT-16 and RT-26 (f) on fakes: Terra launches only where an adapter was verified on this platform, under the lock of its surface."""
 
@@ -1438,6 +1499,11 @@ class ComputerUseTests(Base):
         self.with_gate(VerifiedAdapter("linux", "main", "ev-linux"), platform="macos")
         out = self.go("g", role=self.TERRA, resources=("desktop:main",))
         self.assertEqual((out.status, out.reasons), ("blocked", ("computer-use:no-verified-adapter:macos",)))
+
+    def test_a_verified_surface_is_exclusive_even_when_the_caller_never_claimed_it(self) -> None:
+        self.with_gate(VerifiedAdapter("macos", "main", "ev-mac"))
+        first, second = self.go("a", role=self.TERRA, resources=("desktop:main",)), self.go("b", role=self.TERRA, resources=("desktop:main",))
+        self.assertEqual((first.status, second.status), ("started", "queued"))
 
     def test_a_verified_adapter_and_the_lock_of_its_surface_let_terra_start(self) -> None:
         self.with_gate(VerifiedAdapter("macos", "main", "ev-mac"))

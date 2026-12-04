@@ -43,7 +43,9 @@ CODEX_BILLING = frozenset({"OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKE
 # Variables that override the model or effort the lock chose (documented precedence over --model and --effort).
 CLAUDE_IDENTITY = frozenset({"CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL",
                              "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_SUBAGENT_EFFORT"})
-PROFILE_DIR_VARIABLE = "ANTHROPIC_CONFIG_DIR"  # moves the Anthropic profile directory (docs/api-references/anthropic-config-directory.json)
+PROFILE_DIR_VARIABLE = "ANTHROPIC_CONFIG_DIR"
+# Section 4.2 item 1: no child gets any provider's credential, routing or override variable, since a child can run the other CLI through its tools.
+CHILD_EXCLUSIONS = CLAUDE_BILLING | CODEX_BILLING | CLAUDE_IDENTITY  # moves the Anthropic profile directory (docs/api-references/anthropic-config-directory.json)
 
 class ArgvError(ValueError):
     """A request the documented command line cannot express safely."""
@@ -157,8 +159,8 @@ def version_at_least(text: str | None, minimum: tuple[int, int, int] = MIN_CONCU
 
 
 def claude_child_env(base: Mapping[str, str], *, client_version: str | None) -> ChildEnv:
-    """The environment a Claude Code child gets: no credential, no routing, no model or effort override."""
-    env, removed = _strip(base, CLAUDE_BILLING | CLAUDE_IDENTITY)
+    """The environment a Claude Code child gets: no credential, routing, model or effort override of either provider."""
+    env, removed = _strip(base, CHILD_EXCLUSIONS)
     notes = []
     if version_at_least(client_version):
         env["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"] = "12"
@@ -169,7 +171,7 @@ def claude_child_env(base: Mapping[str, str], *, client_version: str | None) -> 
 
 
 def codex_child_env(base: Mapping[str, str]) -> ChildEnv:
-    env, removed = _strip(base, CODEX_BILLING)
+    env, removed = _strip(base, CHILD_EXCLUSIONS)
     return ChildEnv(env, tuple(removed), ())
 
 

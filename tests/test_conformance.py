@@ -98,17 +98,17 @@ class ExecuteTests(unittest.TestCase):
 
         return forever
 
-    def test_a_real_run_past_the_time_limit_fails_with_a_timeout(self) -> None:
+    def test_a_real_run_past_the_time_limit_is_not_run(self) -> None:
         start = time.monotonic()
         got = execute(fixture(impl=variant(REAL, double=self.hang())), timeout=0.5)
         self.assertLess(time.monotonic() - start, 3)
-        self.assertEqual((got.status, got.controls, got.problems), ("FAIL", ("adds instead",), ("real: timeout: still running after 0.5 s", "no-checks")))
+        self.assertEqual((got.status, got.controls, got.problems), ("NOT_RUN", (), ("real: timeout: still running after 0.5 s",)))
 
-    def test_a_planted_fault_that_runs_past_the_time_limit_is_not_caught(self) -> None:
+    def test_a_planted_fault_that_runs_past_the_time_limit_is_not_run(self) -> None:
         got = execute(fixture(sabotage={"hangs": variant(REAL, double=self.hang())}), timeout=0.5)
-        self.assertEqual((got.status, got.controls, got.problems), ("FAIL", (), ("control-timed-out: hangs",)))
+        self.assertEqual((got.status, got.controls, got.problems), ("NOT_RUN", (), ("control-timed-out: hangs",)))
 
-    def test_a_planted_fault_that_fails_a_check_and_then_hangs_is_not_caught(self) -> None:
+    def test_a_planted_fault_that_fails_a_check_and_then_hangs_is_not_run(self) -> None:
         hang = self.hang()
 
         def check_then_hang(impl, run):  # type: ignore[no-untyped-def]
@@ -117,7 +117,7 @@ class ExecuteTests(unittest.TestCase):
                 hang(0)
 
         got = execute(fixture(scenario=check_then_hang), timeout=0.5)
-        self.assertEqual((got.status, got.controls, got.problems), ("FAIL", (), ("control-timed-out: adds instead",)))
+        self.assertEqual((got.status, got.controls, got.problems), ("NOT_RUN", (), ("control-timed-out: adds instead",)))
 
     def test_a_fast_fixture_is_unchanged_by_a_time_limit(self) -> None:
         got = execute(fixture(), timeout=0.5)

@@ -478,7 +478,7 @@ class ReadTests(Files):
 
 
 class SessionReaderTests(Files):
-    """The reader the broker is given: one status call per provider per session (plan item H2)."""
+    """The reader the broker is given (plan item H2): a clean reading is kept 60 s, a blocked one is never kept (owner decision on audit escalation M-11)."""
 
     def reader(self, claude_run=None, codex_run=None, **kw):  # type: ignore[no-untyped-def]
         self.claude_run = claude_run or Run(0, status("claude.ai"))
@@ -494,23 +494,45 @@ class SessionReaderTests(Files):
         self.assertEqual([c[0][1:] for c in self.claude_run.calls], [["auth", "status"]])
         self.assertEqual([c[0][1:] for c in self.codex_run.calls], [["login", "status"]])
 
-    def test_the_status_command_runs_once_per_session_and_not_per_launch(self) -> None:
-        read = self.reader(claude_run=Run(0, status("api_key")))
+    def test_a_clean_reading_is_kept_for_its_time_to_live_and_then_read_again(self) -> None:
+        now = [100.0]
+        read = self.reader(clock=lambda: now[0])
         for _ in range(5):
-            self.assertEqual(read("claude-code").blockers, ("auth-mode:claude-code:api_key",))
+            self.assertTrue(read("claude-code").ok)
         self.assertEqual(len(self.claude_run.calls), 1)
         self.assertEqual(len(self.codex_run.calls), 0)  # a provider nobody launches is never read
+        now[0] += 59.9
+        read("claude-code")
+        self.assertEqual(len(self.claude_run.calls), 1)
+        now[0] += 0.2  # 60.1 s after the read: the owner's limit of 60 s (audit escalation M-11)
+        read("claude-code")
+        self.assertEqual(len(self.claude_run.calls), 2)
+
+    def test_a_blocked_reading_is_never_kept(self) -> None:
+        read = self.reader(claude_run=Run(0, status("api_key")), clock=lambda: 0.0)
+        for _ in range(3):
+            self.assertEqual(read("claude-code").blockers, ("auth-mode:claude-code:api_key",))
+        self.assertEqual(len(self.claude_run.calls), 3)
+
+    def test_a_setting_added_during_the_session_is_seen_once_the_reading_expires(self) -> None:
+        now = [0.0]
+        read = self.reader(clock=lambda: now[0])
+        self.assertTrue(read("claude-code").ok)
+        self.settings("user", {"apiKeyHelper": "x"})
+        now[0] += 61
+        self.assertEqual(read("claude-code").blockers, ("auth-config:claude-code:apiKeyHelper",))
+
+    def test_forget_makes_the_next_launch_read_again(self) -> None:
+        read = self.reader(clock=lambda: 0.0)
+        read("claude-code")
+        read.forget("claude-code")  # type: ignore[attr-defined]
+        read.forget("codex")  # type: ignore[attr-defined]  # forgetting what was never read is harmless
+        read("claude-code")
+        self.assertEqual(len(self.claude_run.calls), 2)
 
     def test_a_new_session_reads_again(self) -> None:
         self.assertFalse(self.reader(claude_run=Run(0, status("api_key")))("claude-code").ok)
         self.assertTrue(self.reader(claude_run=Run(0, status("claude.ai")))("claude-code").ok)
-
-    def test_settings_found_after_the_first_read_are_not_seen_until_the_next_session(self) -> None:
-        read = self.reader()
-        self.assertTrue(read("claude-code").ok)
-        self.settings("user", {"apiKeyHelper": "x"})
-        self.assertTrue(read("claude-code").ok)  # the documented limit of a per-session cache
-        self.assertEqual(self.reader()("claude-code").blockers, ("auth-config:claude-code:apiKeyHelper",))
 
     def test_a_missing_client_or_an_unknown_provider_reads_as_unreadable_and_runs_nothing(self) -> None:
         read = self.reader(claude=None, codex=None)
@@ -556,7 +578,7 @@ class SessionReaderTests(Files):
         first, second = Run(0, status("api_key")), Run(0, status("claude.ai"))
         self.assertEqual({(o.status, o.reasons) for o in launch(store, first, "a")}, {("blocked", ("auth-mode:claude-code:api_key",))})
         self.assertEqual({o.status for o in launch(store, second, "b")}, {"started"})
-        self.assertEqual((len(first.calls), len(second.calls)), (1, 1))
+        self.assertEqual((len(first.calls), len(second.calls)), (3, 1))  # a blocked reading is read again, a clean one is kept
 
 
 class ChildEnvTests(unittest.TestCase):

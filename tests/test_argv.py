@@ -131,11 +131,9 @@ class EnvTests(unittest.TestCase):
         for gone in ("ANTHROPIC_API_KEY", "anthropic_auth_token", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
                      "CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"):
             self.assertNotIn(gone, r.env)
-        self.assertEqual(sorted(r.removed, key=str.upper), sorted(["ANTHROPIC_API_KEY", "anthropic_auth_token", "ANTHROPIC_BASE_URL",
-                                                                  "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_EFFORT_LEVEL", "ANTHROPIC_MODEL",
-                                                                  "CLAUDE_CODE_SUBAGENT_MODEL"], key=str.upper))
+        self.assertEqual(set(r.removed), self.base.keys() - {"PATH", "HOME"})  # a child can run the other provider's CLI, so both are removed
         self.assertEqual((r.env["PATH"], r.env["HOME"]), ("/bin", "/h"))
-        self.assertIn("OPENAI_API_KEY", r.env)  # not this provider's variable
+        self.assertNotIn("OPENAI_API_KEY", r.env)
 
     def test_every_listed_variable_is_removed_on_its_own(self) -> None:
         self.assertEqual(set(argv.CLAUDE_BILLING), DOC_CLAUDE_BILLING)
@@ -145,9 +143,9 @@ class EnvTests(unittest.TestCase):
             r = argv.claude_child_env({name: "x", "KEEP": "1"}, client_version="2.1.334")
             self.assertNotIn(name, r.env, name)
             self.assertEqual((r.removed, r.env["KEEP"]), ((name,), "1"), name)
-        for name in sorted(DOC_CODEX_BILLING):
-            r = argv.codex_child_env({name.lower(): "x", "KEEP": "1"})
-            self.assertEqual((r.removed, r.env), ((name.lower(),), {"KEEP": "1"}), name)
+        for name in sorted(DOC_CLAUDE_BILLING | DOC_CLAUDE_IDENTITY | DOC_CODEX_BILLING):  # every child, whichever provider it runs
+            for r in (argv.claude_child_env({name.lower(): "x", "KEEP": "1"}, client_version=None), argv.codex_child_env({name.lower(): "x", "KEEP": "1"})):
+                self.assertEqual((r.removed, r.env), ((name.lower(),), {"KEEP": "1"}), name)
         self.assertEqual(argv.billing_hazards({n: "x" for n in DOC_CLAUDE_BILLING | DOC_CODEX_BILLING}),
                          sorted(DOC_CLAUDE_BILLING | DOC_CODEX_BILLING))
 
@@ -176,10 +174,8 @@ class EnvTests(unittest.TestCase):
 
     def test_codex_child_env_removes_api_keys(self) -> None:
         r = argv.codex_child_env(self.base)
-        self.assertNotIn("OPENAI_API_KEY", r.env)
-        self.assertNotIn("CODEX_API_KEY", r.env)
-        self.assertEqual(sorted(r.removed), ["CODEX_API_KEY", "OPENAI_API_KEY"])
-        self.assertIn("ANTHROPIC_API_KEY", r.env)
+        self.assertEqual(r.env, {"PATH": "/bin", "HOME": "/h"})
+        self.assertEqual(set(r.removed), self.base.keys() - {"PATH", "HOME"})
 
 
 if __name__ == "__main__":

@@ -9,13 +9,16 @@ import sys
 import tempfile
 import time
 import types
+import inspect
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from hivesos import argv, proctree
+from hivesos import adapters, argv, proctree
 from hivesos.adapters import CLAUDE, CODEX, CliAdapter
 from hivesos.auth import AuthReading
 from hivesos.broker import Broker, LaunchRefused, LaunchRequest
+from hivesos.computeruse import host_platform
 from hivesos.store import Store
 
 FAKES = Path(__file__).resolve().parent / "fakecli"
@@ -36,6 +39,9 @@ class Base(unittest.TestCase):
     fake = "fake_codex.py"
 
     def setUp(self) -> None:
+        qualified = mock.patch.object(adapters, "TREE_CONTROL_QUALIFIED", frozenset({host_platform()}))  # fakes only: see TreeControlTests
+        qualified.start()
+        self.addCleanup(qualified.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
@@ -84,6 +90,7 @@ class CodexAdapterTests(Base):
         self.assertEqual(entry["argv"][entry["argv"].index("--sandbox") + 1], "read-only")
         self.assertEqual(entry["argv"][-1], "-")
         self.assertNotIn("OPENAI_API_KEY", entry["env"])
+        self.assertNotIn("ANTHROPIC_API_KEY", entry["env"])  # the other provider's key too
         self.assertNotIn(DUMMY, self.log.read_text(encoding="utf-8"))
 
     def test_a_failed_turn_is_a_failure_with_no_kind_because_exec_output_does_not_say_one(self) -> None:
@@ -199,6 +206,11 @@ class ParserTests(Base):
                 _, status = self.feed(CLAUDE, events + [{"type": "result", "subtype": "success", "is_error": True}], code=1)
                 self.assertEqual((status.state, status.failure), ("failed", want))
 
+    def test_an_exit_is_not_final_until_its_output_is_drained_and_a_last_line_without_a_newline_counts(self) -> None:
+        raw = b"x" * adapters.MAX_READ + b"\n" + json.dumps({"type": "result", "is_error": True}).encode()  # audit finding M-14
+        adapter, status = self.feed(CLAUDE, [], code=0, raw=raw)
+        self.assertEqual((status.state, adapter.poll("h").state), ("running", "failed"))
+
     def test_a_named_cause_and_a_failed_exit_fail_even_without_a_result(self) -> None:
         _, status = self.feed(CLAUDE, [{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected"}}], code=1)
         self.assertEqual((status.state, status.failure), ("failed", "rate-limit"))
@@ -239,6 +251,7 @@ class ClaudeAdapterTests(Base):
         self.assertEqual(entry["argv"][entry["argv"].index("--effort") + 1], "high")
         self.assertEqual(entry["argv"][entry["argv"].index("--permission-mode") + 1], "default")
         self.assertNotIn("ANTHROPIC_API_KEY", entry["env"])
+        self.assertNotIn("OPENAI_API_KEY", entry["env"])  # the other provider's key too
         self.assertNotIn(DUMMY, self.log.read_text(encoding="utf-8"))
 
     def test_each_documented_cause_is_named(self) -> None:
@@ -268,6 +281,17 @@ class ClaudeAdapterTests(Base):
         self.assertTrue(ended.confirmed, ended.detail)
         self.assertFalse(proctree.pid_alive(child))  # the child stayed in the group, so the group kill reached it
 
+    def test_a_call_that_cannot_be_built_is_a_refused_launch_and_frees_its_slot(self) -> None:
+        adapter = CliAdapter(CLAUDE, [sys.executable, str(FAKES / "fake_claude.py")], env=self.env, run_dir=self.tmp / "runs",
+                             choose=lambda r: ("claude-opus-5-5", "turbo"), client_version="2.1.336")
+        store = Store(self.tmp / "s.db")
+        self.addCleanup(store.close)
+        store.create_root("r", max_live=12)
+        broker = Broker(store, {CLAUDE: adapter}, env={"PATH": os.environ.get("PATH", "")}, auth=lambda p: AuthReading(p, "claude.ai"))
+        out = broker.launch(request("scenario: success"))
+        self.assertEqual((out.status, out.reasons, store.held_count("r")), ("start-refused", ("the call cannot be built: ArgvError",), 0))
+        self.assertFalse((self.tmp / "runs").exists() and any((self.tmp / "runs").iterdir()))
+
     def test_the_broker_runs_a_claude_role_through_the_adapter_to_the_end(self) -> None:
         store = Store(self.tmp / "s.db")
         self.addCleanup(store.close)
@@ -286,3 +310,32 @@ class ClaudeAdapterTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TreeControlTests(unittest.TestCase):
+    """Audit finding M-12, owner decision 2026-12-04: until whole-tree control is qualified on a platform, every client launch there is refused."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.log = self.tmp / "fake.log"
+
+    def test_no_platform_is_qualified_yet(self) -> None:
+        self.assertEqual(adapters.TREE_CONTROL_QUALIFIED, frozenset())
+
+    def test_an_unqualified_platform_refuses_the_launch_before_anything_starts(self) -> None:
+        adapter = CliAdapter(CLAUDE, [sys.executable, str(FAKES / "fake_claude.py")], env={**os.environ, "HIVES_FAKE_LOG": str(self.log)},
+                             run_dir=self.tmp / "runs", choose=lambda r: ("claude-opus-5-5", "high"), client_version="2.1.336")
+        store = Store(self.tmp / "s.db")
+        self.addCleanup(store.close)
+        store.create_root("r", max_live=12)
+        broker = Broker(store, {CLAUDE: adapter}, env={"PATH": os.environ.get("PATH", "")}, auth=lambda p: AuthReading(p, "claude.ai"))
+        out = broker.launch(request("scenario: success"))
+        self.assertEqual((out.status, out.reasons, store.held_count("r")), ("start-refused", ("process-tree-control-unverified",), 0))
+        self.assertFalse(self.log.exists())  # the client never ran
+        self.assertFalse((self.tmp / "runs").exists())
+
+    def test_no_constructor_argument_can_vouch_for_the_controller(self) -> None:
+        names = set(inspect.signature(CliAdapter).parameters)
+        self.assertEqual(names, {"provider", "command", "env", "run_dir", "choose", "workdir", "client_version", "clock", "grace", "confirm_within"})
