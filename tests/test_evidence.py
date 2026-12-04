@@ -11,29 +11,10 @@ from pathlib import Path
 from unittest.mock import patch as mock_patch
 
 from hivesos import evidence, schema
+from tests.records import OTHER, SNAP, eval_record, sha
 from hivesos.evidence import build_manifest, canonical, digest, lock_hash, lock_problems, manifest_hash, seal, verify_manifest
 
-SNAP = hashlib.sha256(b"candidate snapshot").hexdigest()
-OTHER = hashlib.sha256(b"a newer revision").hexdigest()
 ENV = "linux-x86_64 py3.13"
-
-
-def sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def eval_record(eval_id: str = "ev-1", **over):  # type: ignore[no-untyped-def]
-    rec = {
-        "schema_version": 1, "record_type": "eval", "root_id": "root-1", "round": 1, "snapshot_sha256": SNAP, "created_at": "2026-12-04T12:00:00Z",
-        "producer_invocation": "inv-judge", "actual_model": "gpt-6.2-astra", "actual_effort": "high", "references": ["F-1"],
-        "eval_id": eval_id, "finding_requirement_ids": ["F-1"], "objective": "the parser rejects an empty name",
-        "test_kind": "deterministic command", "baseline": "fails on the base snapshot", "fixture_input_environment_versions": ["fixture v1"],
-        "reproducible_steps_or_command": "python3 -m unittest tests.test_parser", "expected_result": "exit status 0, 12 tests", "threshold_tolerance": "none",
-        "regression_requirements": ["the full suite passes"], "mandatory_flag": True, "evidence_requirements": ["raw output hash"],
-        "safety_constraints": ["no network"], "approval_lock_hash": "0" * 64,
-    }
-    rec.update(over)
-    return rec
 
 
 class CanonicalTests(unittest.TestCase):
