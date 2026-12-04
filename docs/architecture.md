@@ -32,7 +32,7 @@ flowchart TB
 | Workspace and integration | Audited base snapshot, worker copy of exactly that base, patches tied to the hash they were made on, one writer per file through store scopes, a merge that stops on any conflict and checks a merged candidate before it writes | 5.1 | Built (`hivesos/workspace.py`). Nothing calls it yet: the audit loop (S6) and the fixture runner (S8) will |
 | Provider adapters | One interface (discover, probe, start, poll, collect, cancel) over Claude Code, Codex and computer use | 4 | Argument builders (`hivesos/argv.py`), process-tree control (`hivesos/proctree.py`) and the `start`, `poll` and `cancel` interface with a fake are built. Real adapters are planned |
 | Evidence and evals | Hashed manifests, locked evals, independent replay | 7 | Canonical hashing, the eval lock, the manifest verifier (`hivesos/evidence.py`), finding admission, replay, negative controls and claim assessment (`hivesos/evals.py`) are built. The executor that runs a replay is not |
-| Audit loop and judges | Three rounds, ten criteria, adjudication, release receipt | 7, 8 | Scoring and the strict round barrier with regression reopening are built (`hivesos/rounds.py`). Judge reconciliation, the release gate and the receipt are planned |
+| Audit loop and judges | Three rounds, ten criteria, adjudication, release receipt | 7, 8 | Scoring, the strict round barrier with regression reopening, the release gate and the immutable receipt are built (`hivesos/rounds.py`, `hivesos/receipt.py`). Judge reconciliation is planned |
 | Profiles | software-engineering, content-writing, research-analysis, strategic-planning, computer-use, hybrid-project | 8, 9 | Planned |
 
 ## Decisions that shape the code
@@ -49,7 +49,7 @@ flowchart TB
 | Path | Contents |
 |---|---|
 | `HIVESOS.md` | The canonical specification |
-| `hivesos/` | Code: registry loader, budgets, state store, catalog and session lock, argument builders, process-tree control, broker, supervisor, backoff and capacity rules, isolation, workspace and integration, evidence manifests, eval admission and replay, the round ledger, auth-mode reading, read-only inventory, secret redaction, spec generator |
+| `hivesos/` | Code: registry loader, budgets, state store, catalog and session lock, argument builders, process-tree control, broker, supervisor, backoff and capacity rules, isolation, workspace and integration, evidence manifests, eval admission and replay, the round ledger and release receipt, auth-mode reading, read-only inventory, secret redaction, spec generator |
 | `registry/`, `policies/` | Generated from the specification |
 | `docs/` | This document, the audit protocol, the security model, the generated role catalog, plans, learnings |
 | `examples/` | Runnable demos |

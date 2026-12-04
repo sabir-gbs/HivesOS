@@ -368,6 +368,30 @@ class ThreeRounds(Barrier):
         self.assertEqual(self.ledger.record_initial(2, TENS, 100), ["round-not-open"])
 
 
+class ViewTests(Barrier):
+    def test_a_missing_round_has_no_view(self) -> None:
+        self.assertIsNone(self.ledger.view(1))
+
+    def test_a_view_is_a_read_only_copy_of_the_round(self) -> None:
+        self.ledger.open_round(plan())
+        self.ledger.record_initial(1, scores(crit_1=6), 96)
+        view = self.ledger.view(1)
+        self.assertEqual((view.number, view.snapshot, view.closed, view.baseline, view.verdict), (1, S1, False, ("base-1",), None))
+        self.assertEqual((dict(view.findings), dict(view.initial), view.final), ({"F-1": ("ev-1",)}, scores(crit_1=6), None))
+        for target in (view.findings, view.initial):
+            with self.assertRaises(TypeError):
+                target["x"] = 1  # type: ignore[index]
+        self.ledger.add_finding(1, "F-2", ("ev-2",))
+        self.assertNotIn("F-2", view.findings)  # a view does not follow the ledger
+
+    def test_a_closed_round_shows_its_final_scores_and_verdict(self) -> None:
+        self.run_round(1, S1, {"F-1": ("ev-1",)})
+        view = self.ledger.view(1)
+        self.assertEqual((view.closed, dict(view.final), view.verdict), (True, TENS, "jv-1"))
+        with self.assertRaises(TypeError):
+            view.final["crit-1"] = 0  # type: ignore[index]
+
+
 class RegressionTests(Barrier):
     """RT-12: inject a required regression from an earlier round into round 3."""
 

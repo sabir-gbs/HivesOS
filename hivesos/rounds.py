@@ -107,6 +107,19 @@ class Reopening:
     invalidated: tuple[str, ...]  # evals whose evidence was thrown away
 
 
+@dataclass(frozen=True)
+class RoundView:
+    """A read-only copy of one round for a receipt."""
+    number: int
+    snapshot: str
+    closed: bool
+    findings: Mapping[str, tuple[str, ...]]
+    baseline: tuple[str, ...]
+    initial: Mapping[str, int] | None
+    final: Mapping[str, int] | None
+    verdict: str | None
+
+
 @dataclass
 class _Round:
     plan: Plan
@@ -145,6 +158,13 @@ class Ledger:
 
     def final(self, number: int) -> dict[str, int] | None:
         return dict(self._rounds[number].final) if number in self._rounds and self._rounds[number].final else None
+
+    def view(self, number: int) -> RoundView | None:
+        if number not in self._rounds:
+            return None
+        r = self._rounds[number]
+        return RoundView(number, r.plan.snapshot, r.closed, MappingProxyType({k: tuple(v) for k, v in r.findings.items()}), r.plan.baseline,
+                         MappingProxyType(dict(r.initial)) if r.initial else None, MappingProxyType(dict(r.final)) if r.final else None, r.verdict)
 
     def result(self, eval_id: str, snapshot: str) -> str | None:
         """The status recorded for an eval on a snapshot, or None."""
