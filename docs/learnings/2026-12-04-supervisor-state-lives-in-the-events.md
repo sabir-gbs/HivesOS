@@ -24,9 +24,9 @@ Every decision the supervisor makes is written as a `broker-` note on the lease:
 
 ## Proof
 
-- `python3 -m unittest tests.test_supervisor`: 33 tests, OK. Full suite OK.
-- Mutation check in a scratch copy: 86 of 86 mutants killed on the final code. The first run (90 mutants) had 14 survivors and 1 mutant whose anchor was wrong. Ten survivors were missing tests (bool accepted as an amount, junk adapter times, a pause ending exactly now, the idle clock after a pause, a lease left in `checkpointing`, a blocked lease whose end is not confirmed, a fence taken over mid-tick, and the reconciling guard). Three were dead code: the `reserved` and `starting` states cannot be owned, and `max(0, min(limits))` in the grant duplicated the `> 0` check. Dead code was deleted, not tested. One was shown equivalent.
-- Shown equivalent: the no-handle guard in `_watch` cannot be reached while `owns()` implies a recorded handle. It stays so a store and broker mismatch is a no-op, not a crash.
+- `python3 -m unittest tests.test_supervisor`: 35 tests, OK. Full suite OK.
+- Mutation check in a scratch copy: 90 of 90 mutants killed on the final code (the count grew when S5b added the adopted-lease start fallback). The first run (90 mutants) had 14 survivors and 1 mutant whose anchor was wrong. Ten survivors were missing tests (bool accepted as an amount, junk adapter times, a pause ending exactly now, the idle clock after a pause, a lease left in `checkpointing`, a blocked lease whose end is not confirmed, a fence taken over mid-tick, and the reconciling guard). Three were dead code: the `reserved` and `starting` states cannot be owned, and `max(0, min(limits))` in the grant duplicated the `> 0` check. Dead code was deleted, not tested. One was shown equivalent.
+- Shown equivalent: the guard for a lease with no start event in `_watch` cannot be reached, because an owned lease always has a `handle-recorded` event, or a `granted` event for a launch recovered after a crash (S5b). It stays so a store and broker mismatch is a no-op, not a crash.
 
 ## Test mistakes worth remembering
 

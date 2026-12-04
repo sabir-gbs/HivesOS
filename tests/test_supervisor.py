@@ -335,6 +335,42 @@ class RateLimitEdgeTests(Base):
         self.assertEqual(self.notes(a, "broker-health")[0]["last_event"], None)
 
 
+class RecoveredLeaseTests(Base):
+    def test_a_lease_adopted_after_a_crash_is_held_to_its_budget_from_the_original_start(self) -> None:
+        a = self.go()
+        later = Broker(self.store, {"claude-code": self.claude}, env={"PATH": "p"}, auth=subscription)
+        self.assertEqual([r.outcome for r in later.recover()], ["adopted"])
+        sup = Supervisor(later, self.store, self.clock)
+        self.clock.now = T0 + 29 * MIN
+        self.assertEqual((sup.tick(), self.claude.cancelled), ([], []))
+        self.assertEqual(self.notes(a, "broker-budget"), [{"soft": "10", "idle": "10", "hard": "30"}])
+        self.clock.now = T0 + 30 * MIN
+        [done] = sup.tick()
+        self.assertEqual((done.lease_id, done.final_state, self.claude.cancelled), (a.lease_id, "timed-out", ["fake:1"]))
+
+
+class Crash(BaseException):
+    """Stands in for a broker that dies in the middle of a launch."""
+
+
+class RecoveredLaunchTests(Base):
+    def test_a_launch_that_crashed_after_spawning_is_watched_from_when_it_began_to_start(self) -> None:
+        self.claude.crash_after_spawn = Crash()
+        with self.assertRaises(Crash):
+            self.go()
+        self.claude.crash_after_spawn = None
+        lease = self.store.live_leases()[0]
+        later = Broker(self.store, {"claude-code": self.claude}, env={"PATH": "p"}, auth=subscription)
+        self.assertEqual([r.outcome for r in later.recover()], ["adopted"])
+        sup = Supervisor(later, self.store, self.clock)
+        self.clock.now = T0 + 29 * MIN
+        self.assertEqual(sup.tick(), [])
+        self.assertEqual(self.notes(lease, "broker-budget"), [{"soft": "10", "idle": "10", "hard": "30"}])
+        self.clock.now = T0 + 30 * MIN
+        [done] = sup.tick()
+        self.assertEqual((done.lease_id, done.final_state), (lease.lease_id, "timed-out"))
+
+
 class StateEdgeTests(Base):
     def test_a_lease_in_reconciling_is_left_to_the_broker(self) -> None:
         a = self.go()

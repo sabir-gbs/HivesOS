@@ -11,16 +11,25 @@ A request goes through four gates, in this order:
 3. The adapter. A process is started only for a granted lease, and its handle is recorded in the store at once.
 4. Release. A slot is freed only after the adapter confirms that the whole process tree ended (section 5).
 
-The adapter interface is `start`, `poll` and `cancel`. `start` returns a handle, raises LaunchRefused when it is certain
-nothing was started, and any other exception means a process may exist, so the lease is held for reconciliation and the
-start is never repeated. Silence is not failure: poll never ends a process that reports it is running.
+The adapter interface is `start`, `poll`, `cancel` and `locate`. `start` returns a handle, raises LaunchRefused when it is
+certain nothing was started, and any other exception means a process may exist, so the lease is held for reconciliation and
+the start is never repeated. Silence is not failure: poll never ends a process that reports it is running.
+
+Crash recovery (section 5) is `recover()`, called once after the broker is built and before it launches anything. For every
+held lease this broker did not start, it fences the old holder, then asks the adapter `locate(lease, handle)`. The adapter
+answers `alive` (the tree is ours and runs: the broker adopts it and ends it like any other), `gone` (the whole tree is
+confirmed ended: the lease is released as `failed`, never retried here) or `unverified` (ownership or state cannot be shown:
+the lease stays `reconciling`, keeps its slot, and waits for an operator). The broker never kills what it cannot show it owns,
+and never frees a slot on a guess. Any answer that is not one of those three, a handle that differs from the recorded one, an
+adapter that raises, and a provider with no adapter all count as `unverified`.
 
 Known limits (shortcuts), each with its upgrade path:
 - One broker, one thread. Concurrent callers need a front end that serialises calls into the broker (S5).
 - A queued request's task lives only in broker memory, so a request that was queued before a restart is released as
   `blocked` when its turn comes. Upgrade: store the task by reference in a private file (S5, crash recovery).
-- A lease from an older session is left alone: it is not polled and its process is never touched. Reconciling it needs the
-  handle-to-process lookup that the crash recovery stage adds (S5).
+- A lease from an older session is left alone until `recover()` is called: constructing a broker touches no process.
+  The real adapters (H1) must implement `locate` from broker-owned process group or session metadata. A Windows job object
+  is found by name only while the job exists, so a job that ended with its last process reads as `gone` (documented limit).
 - Handing back a waiting parent ends it with no checkpoint. Upgrade: checkpoint first, then end it (S5).
 - External side effects are always blocked, because the specification defines no record of an owner approval yet.
 - The adapter interface omits discover, probe, collect, resume and usage. The first two belong to discovery (S4, next),
@@ -38,7 +47,7 @@ from hivesos import argv, redact
 from hivesos.auth import AuthReading, is_reason
 from hivesos.proctree import Termination
 from hivesos.registry import load_roles
-from hivesos.store import ID_RE, PROVIDER_SCOPE, Lease, StaleFence, Store
+from hivesos.store import ID_RE, PROVIDER_SCOPE, InvalidTransition, Lease, StaleFence, Store
 
 ACTION = re.compile(r"^[a-z][a-z-]{0,31}$")
 CANCEL_STATES = ("cancelled", "timed-out", "blocked")  # the final states of a lease the broker ends on purpose
@@ -69,6 +78,20 @@ class LaunchRequest:
 
 
 @dataclass(frozen=True)
+class Presence:
+    """What an adapter can show about the process tree of a lease it started, after the broker that started it is gone."""
+    state: Literal["alive", "gone", "unverified"]  # gone means the whole tree is confirmed ended, never merely not seen
+    handle: str | None = None  # the handle of the live tree, needed when the lease recorded none
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class Recovery:
+    lease_id: int
+    outcome: Literal["adopted", "gone", "operator-required"]
+
+
+@dataclass(frozen=True)
 class RunStatus:
     state: Literal["running", "exited", "failed"]  # failed: the provider reported a terminal error, the process may still run
     exit_code: int | None = None
@@ -82,6 +105,7 @@ class Adapter(Protocol):
     def start(self, lease: Lease, request: LaunchRequest) -> str: ...
     def poll(self, handle: str) -> RunStatus: ...
     def cancel(self, handle: str) -> Termination: ...
+    def locate(self, lease: Lease, handle: str | None) -> Presence: ...
 
 
 @dataclass(frozen=True)
@@ -215,6 +239,71 @@ class Broker:
         else:
             self._store.record_handle(lease.lease_id, token, handle)
             self._runs[lease.lease_id] = _Run(token, adapter, handle)
+
+    # ---- crash recovery -------------------------------------------------------------------------
+
+    def recover(self) -> list[Recovery]:
+        """Reconcile every held lease this broker did not start: adopt what runs, release what is gone, hold what cannot be verified.
+        Call it after the broker is built and before it launches. It may be called again: adopted leases are this broker's by then,
+        and a lease that is still unverified is asked about again."""
+        out: list[Recovery] = []
+        for lease in self._store.live_leases():
+            if lease.lease_id in self._runs or (lease.state == "reserved" and lease.epoch == self.epoch):  # started here, or waiting to start
+                continue
+            try:
+                out.append(self._recover_one(lease))
+            except (StaleFence, InvalidTransition):  # another holder got there first, or the lease ended meanwhile: not ours to settle
+                continue
+        self._start_reserved()
+        return out
+
+    def _recover_one(self, lease: Lease) -> Recovery:
+        token = self._store.takeover(lease.lease_id, lease.fencing_token).fencing_token  # fences the old holder before anything else
+        if lease.state in ("reserved", "starting"):  # no handle was recorded: the launch was under way, so it is reconciled like any other
+            self._store.transition(lease.lease_id, token, "reconciling")
+        reconciling = lease.state in ("reserved", "starting", "reconciling")
+        adapter = self._adapters.get(lease.provider)
+        presence = self._locate(adapter, lease)
+        detail = redact.redact(presence.detail, self._env)
+        if presence.state == "alive":
+            if reconciling:
+                self._store.resolve_reconciling(lease.lease_id, token, "alive", handle=presence.handle)
+            elif lease.state in ("health-checking", "checkpointing"):
+                self._store.transition(lease.lease_id, token, "running")
+            self._runs[lease.lease_id] = _Run(token, adapter, str(presence.handle))
+            self._store.note(lease.root_id, lease.lease_id, "broker-recovered", outcome="adopted")
+            return Recovery(lease.lease_id, "adopted")
+        if presence.state == "gone":
+            if reconciling:
+                self._store.resolve_reconciling(lease.lease_id, token, "terminated")
+            else:
+                self._store.release(lease.lease_id, token, "failed", termination_confirmed=True)
+            self._store.note(lease.root_id, lease.lease_id, "broker-recovered", outcome="gone", detail=detail)
+            return Recovery(lease.lease_id, "gone")
+        if not reconciling:
+            self._store.transition(lease.lease_id, token, "reconciling")
+        self._store.resolve_reconciling(lease.lease_id, token, "unknown")
+        self._store.note(lease.root_id, lease.lease_id, "broker-recovered", outcome="operator-required", detail=detail)
+        return Recovery(lease.lease_id, "operator-required")
+
+    def _locate(self, adapter: Adapter | None, lease: Lease) -> Presence:
+        """The adapter's answer, or `unverified` for anything that is not proof: no adapter, an error, a malformed answer, a handle that differs."""
+        if adapter is None:
+            return Presence("unverified", detail="no adapter for this provider")
+        try:
+            found = adapter.locate(lease, lease.handle)
+        except Exception as exc:
+            return Presence("unverified", detail=f"locate raised: {exc}")
+        if not isinstance(found, Presence) or not isinstance(found.detail, str):
+            return Presence("unverified", detail="the adapter's answer was not understood")
+        if found.state == "alive":
+            if lease.handle is not None and found.handle not in (None, lease.handle):
+                return Presence("unverified", detail="the live process is not the recorded handle")
+            handle = lease.handle or found.handle
+            if not isinstance(handle, str) or not handle:
+                return Presence("unverified", detail="a live process was found with no handle")
+            return Presence("alive", handle)
+        return found  # gone, or anything that is not alive: _recover_one treats a state other than alive and gone as unverified
 
     # ---- running leases -------------------------------------------------------------------------
 

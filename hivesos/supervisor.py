@@ -101,6 +101,8 @@ class Supervisor:
     def _watch(self, lease: Lease, now: datetime) -> list[Lease]:
         events = self._store.lease_events(lease.lease_id)
         started = next((datetime.fromisoformat(e["ts"]) for e in events if e["kind"] == "handle-recorded"), None)
+        if started is None:  # a launch reconciled after a crash has no recorded handle: count from when the lease was granted
+            started = next((datetime.fromisoformat(e["ts"]) for e in events if e["kind"] == "granted"), None)
         if started is None:  # unreachable while owns() implies a recorded handle; a store and broker mismatch is a no-op, not a crash
             return []
         plan = self._plan(lease, events, started)

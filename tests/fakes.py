@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Callable
 
 from hivesos.auth import AuthReading
-from hivesos.broker import LaunchRefused, LaunchRequest, RunStatus
+from hivesos.broker import LaunchRefused, LaunchRequest, Presence, RunStatus
 from hivesos.proctree import Termination
 from hivesos.store import Lease
 
@@ -52,6 +52,10 @@ class FakeAdapter:
         self.on_poll: Callable[[str], None] | None = None  # runs at the start of every poll, to make something happen mid-pump
         self.cancel_error: BaseException | None = None
         self.cancel_detail = "processes are still running after the kill"
+        self.crash_after_spawn: BaseException | None = None  # the process exists, then the broker dies before it records the handle
+        self.located: list[tuple[int, str | None]] = []  # (lease id, recorded handle) of every locate call
+        self.locate_error: BaseException | None = None
+        self.unverified: str | None = None  # locate cannot tell, and says why
         self.peak = 0
 
     # ---- the adapter interface ------------------------------------------------------------------
@@ -66,6 +70,8 @@ class FakeAdapter:
         self.started.append((lease.lease_id, handle))
         self.requests[handle] = request
         self.peak = max(self.peak, len(self.alive_handles()))
+        if self.crash_after_spawn is not None:
+            raise self.crash_after_spawn
         return handle
 
     def poll(self, handle: str) -> RunStatus:
@@ -86,6 +92,21 @@ class FakeAdapter:
             return Termination(False, self.cancel_detail)
         p.alive = False
         return Termination(True, "killed")
+
+    def locate(self, lease: Lease, handle: str | None) -> Presence:
+        self.located.append((lease.lease_id, handle))
+        if self.locate_error is not None:
+            raise self.locate_error
+        if self.unverified is not None:
+            return Presence("unverified", detail=self.unverified)
+        if handle is None:  # no handle was recorded: look for what this lease started
+            handle = next((h for lid, h in self.started if lid == lease.lease_id), None)
+            if handle is None:
+                return Presence("gone", detail="nothing was started for this lease")
+        proc = self.procs.get(handle)
+        if proc is None:
+            return Presence("unverified", detail="not a handle this adapter issued")
+        return Presence("alive", handle) if proc.alive else Presence("gone", detail="the process tree has ended")
 
     # ---- test controls --------------------------------------------------------------------------
 

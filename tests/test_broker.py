@@ -3,12 +3,13 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from hivesos import argv
 from hivesos.auth import AuthReading
-from hivesos.broker import Broker, LaunchRequest, NotOwned, RunStatus
+from hivesos.broker import Broker, LaunchRequest, NotOwned, Presence, RunStatus
 from hivesos.store import InvalidTransition, StaleFence, Store
 from tests.fakes import FakeAdapter, pem, subscription
 
@@ -639,6 +640,294 @@ class RestartTests(Base):
         self.assertEqual((lost.state, lost.holds_slot, lost.handle), ("blocked", False, None))
         self.assertEqual(later_claude.started, [])
         self.assertEqual(self.payloads("broker-request-lost", "s"), [{"work_package": "b"}])
+
+
+class Recovered(FakeAdapter):
+    """An adapter whose answer to locate is whatever the test says."""
+
+    def __init__(self, answer: object) -> None:
+        super().__init__()
+        self.answer = answer
+
+    def locate(self, lease, handle):  # type: ignore[no-untyped-def]
+        return self.answer
+
+
+class RecoveryTests(Base):
+    """HIVESOS.md section 5 (crash reconciliation) and RT-18 on fake adapters. The adapter stands for the operating system: a process
+    outlives the broker that started it, so the later broker is built over the same adapter."""
+
+    def later(self, claude=None, codex=None) -> Broker:  # type: ignore[no-untyped-def]
+        return Broker(self.store, {"claude-code": claude or self.claude, "codex": codex or self.codex}, env=self.env, auth=self.auth)
+
+    def reset(self) -> None:
+        self.store.close()  # a fresh store and broker for the next sub-case, and the old database closed (Windows cannot delete an open one)
+        self.setUp()
+
+    def test_a_running_process_of_an_older_session_is_adopted_fenced_and_ended_normally_later(self) -> None:
+        a = self.go("a").lease
+        later = self.later()
+        [r] = later.recover()
+        self.assertEqual((r.lease_id, r.outcome), (a.lease_id, "adopted"))
+        now = self.store.get_lease(a.lease_id)
+        self.assertEqual((now.state, now.handle, later.owns(a.lease_id), self.claude.started), ("running", "fake:1", True, [(a.lease_id, "fake:1")]))
+        self.assertEqual(self.claude.located, [(a.lease_id, "fake:1")])  # the recorded handle is what is asked about
+        self.assertGreater(now.fencing_token, a.fencing_token)
+        with self.assertRaises(StaleFence):
+            self.store.assert_current(a.lease_id, a.fencing_token)
+        with self.assertRaises(StaleFence):  # the old broker must not end what it no longer holds
+            self.broker.cancel(a.lease_id)
+        self.assertEqual(self.claude.cancelled, [])
+        self.claude.finish("fake:1")
+        [done] = later.pump()
+        self.assertEqual((done.lease_id, done.final_state, self.claude.cancelled), (a.lease_id, "completed", ["fake:1"]))
+        self.assertEqual(self.payloads("broker-recovered"), [{"outcome": "adopted"}])
+
+    def test_adopting_never_starts_a_second_process_for_the_same_work_package(self) -> None:
+        a = self.go("a").lease
+        later = self.later()
+        later.recover()
+        again = later.launch(self.req("a"))
+        self.assertEqual((again.status, again.existing, again.lease.lease_id, self.claude.started), ("started", True, a.lease_id, [(a.lease_id, "fake:1")]))
+
+    def test_a_process_that_is_gone_is_released_as_failed_without_killing_anything_or_starting_again(self) -> None:
+        a = self.go("a").lease
+        self.claude.procs["fake:1"].alive = False
+        later = self.later()
+        [r] = later.recover()
+        self.assertEqual((r.lease_id, r.outcome), (a.lease_id, "gone"))
+        done = self.store.get_lease(a.lease_id)
+        self.assertEqual((done.final_state, done.holds_slot, self.store.held_count("r"), self.claude.cancelled, self.claude.started),
+                         ("failed", False, 0, [], [(a.lease_id, "fake:1")]))
+        self.assertFalse(later.owns(a.lease_id))
+        self.assertEqual(self.payloads("broker-recovered"), [{"outcome": "gone", "detail": "the process tree has ended"}])
+
+    def test_a_process_that_cannot_be_verified_keeps_its_slot_and_waits_for_an_operator(self) -> None:
+        a = self.go("a").lease
+        self.claude.unverified = "ownership cannot be shown"
+        later = self.later()
+        [r] = later.recover()
+        self.assertEqual((r.lease_id, r.outcome), (a.lease_id, "operator-required"))
+        now = self.store.get_lease(a.lease_id)
+        self.assertEqual((now.state, now.holds_slot, self.store.held_count("r"), later.owns(a.lease_id), self.claude.cancelled),
+                         ("reconciling", True, 1, False, []))
+        self.assertIn("operator-required", self.kinds())
+        self.assertEqual(self.payloads("broker-recovered"), [{"outcome": "operator-required", "detail": "ownership cannot be shown"}])
+        again = later.launch(self.req("a"))
+        self.assertEqual((again.status, again.existing, self.claude.started), ("start-unknown", True, [(a.lease_id, "fake:1")]))
+
+    def test_every_answer_that_is_not_proof_is_unverified(self) -> None:
+        cases = {
+            "raises": Recovered(None),
+            "wrong type": Recovered("alive"),
+            "unknown state": Recovered(Presence("sleeping")),  # type: ignore[arg-type]
+            "alive with a different handle": Recovered(Presence("alive", "other:9")),
+            "a detail that is not text": Recovered(Presence("gone", detail=123)),  # type: ignore[arg-type]
+        }
+        for name, adapter in cases.items():
+            with self.subTest(name):
+                if name == "raises":
+                    adapter.locate = lambda lease, handle: (_ for _ in ()).throw(RuntimeError(f"cannot look: {SECRET}"))  # type: ignore[method-assign]
+                self.reset()
+                self.env["CUSTOM_SECRET"] = SECRET
+                a = self.go("a").lease
+                [r] = self.later(adapter).recover()
+                self.assertEqual((r.outcome, self.store.get_lease(a.lease_id).state), ("operator-required", "reconciling"), name)
+                self.assertEqual(adapter.cancelled, [])
+                self.assertNotIn(SECRET.encode(), self.database_bytes())
+
+    def test_a_live_answer_with_no_usable_handle_anywhere_is_unverified(self) -> None:
+        for name, handle in (("none", None), ("empty", ""), ("not text", 42)):
+            with self.subTest(name):
+                self.reset()
+                self.claude.explode = Crash()
+                with self.assertRaises(Crash):
+                    self.go("a")
+                [r] = self.later(Recovered(Presence("alive", handle))).recover()  # type: ignore[arg-type]
+                self.assertEqual(r.outcome, "operator-required")
+
+    def test_a_live_answer_that_does_not_repeat_the_recorded_handle_is_still_the_recorded_process(self) -> None:
+        a = self.go("a").lease
+        [r] = self.later(Recovered(Presence("alive"))).recover()
+        now = self.store.get_lease(a.lease_id)
+        self.assertEqual((r.outcome, now.state, now.handle), ("adopted", "running", "fake:1"))
+
+    def test_a_provider_with_no_adapter_is_unverified_not_guessed(self) -> None:
+        a = self.go("a").lease
+        [r] = Broker(self.store, {"codex": self.codex}, env=self.env, auth=self.auth).recover()
+        self.assertEqual((r.lease_id, r.outcome, self.store.get_lease(a.lease_id).state), (a.lease_id, "operator-required", "reconciling"))
+        self.assertEqual(self.claude.located, [])
+
+    def test_a_crash_between_spawn_and_handle_adopts_the_process_found_by_its_lease_not_a_second_one(self) -> None:
+        self.claude.crash_after_spawn = Crash()
+        with self.assertRaises(Crash):
+            self.go("a")
+        lease = self.store.live_leases()[0]
+        self.assertEqual((lease.state, lease.handle), ("starting", None))
+        self.claude.crash_after_spawn = None
+        later = self.later()  # quarantines the unhandled launch
+        self.assertEqual(self.store.get_lease(lease.lease_id).state, "reconciling")
+        [r] = later.recover()
+        self.assertEqual((r.outcome, self.claude.located), ("adopted", [(lease.lease_id, None)]))
+        now = self.store.get_lease(lease.lease_id)
+        self.assertEqual((now.state, now.handle, self.claude.started), ("running", "fake:1", [(lease.lease_id, "fake:1")]))
+        self.assertEqual(later.launch(self.req("a")).status, "started")
+        self.assertEqual(len(self.claude.started), 1)
+        self.claude.finish("fake:1")
+        [done] = later.pump()  # the adopted handle is the one polled and ended
+        self.assertEqual((done.lease_id, done.final_state, self.claude.cancelled), (lease.lease_id, "completed", ["fake:1"]))
+
+    def test_a_crash_between_spawn_and_handle_whose_process_is_gone_is_released_failed(self) -> None:
+        self.claude.crash_after_spawn = Crash()
+        with self.assertRaises(Crash):
+            self.go("a")
+        self.claude.procs["fake:1"].alive = False
+        lease = self.store.live_leases()[0]
+        [r] = self.later().recover()
+        done = self.store.get_lease(lease.lease_id)
+        self.assertEqual((r.outcome, done.final_state, done.holds_slot, self.claude.cancelled), ("gone", "failed", False, []))
+        self.assertEqual(self.payloads("reconciled"), [{"outcome": "terminated"}])
+
+    def test_a_crash_before_anything_was_spawned_is_confirmed_gone_not_assumed(self) -> None:
+        self.claude.explode = Crash()
+        with self.assertRaises(Crash):
+            self.go("a")
+        lease = self.store.live_leases()[0]
+        [r] = self.later().recover()
+        self.assertEqual((r.outcome, self.store.get_lease(lease.lease_id).final_state, self.claude.started), ("gone", "failed", []))
+
+    def test_a_start_that_may_have_launched_in_this_session_is_reconciled_by_recover(self) -> None:
+        self.claude.explode = RuntimeError("rpc timed out")
+        self.assertEqual(self.go("a").status, "start-unknown")
+        self.claude.explode = None
+        lease = self.store.live_leases()[0]
+        self.assertEqual(lease.state, "reconciling")
+        [r] = self.broker.recover()
+        self.assertEqual((r.lease_id, r.outcome, self.store.get_lease(lease.lease_id).final_state), (lease.lease_id, "gone", "failed"))
+
+    def test_two_work_packages_one_alive_one_gone_each_get_their_own_outcome_and_neither_restarts(self) -> None:
+        a, b = self.go("a").lease, self.go("b").lease
+        self.claude.procs["fake:2"].alive = False
+        later = self.later()
+        out = {r.lease_id: r.outcome for r in later.recover()}
+        self.assertEqual(out, {a.lease_id: "adopted", b.lease_id: "gone"})
+        self.assertEqual((self.store.held_count("r"), self.claude.started), (1, [(a.lease_id, "fake:1"), (b.lease_id, "fake:2")]))
+        for wp, lease in (("a", a), ("b", b)):
+            again = later.launch(self.req(wp))
+            self.assertEqual((again.existing, again.lease.lease_id), (True, lease.lease_id))
+        self.assertEqual(len(self.claude.started), 2)
+
+    def test_a_lease_left_in_a_transient_state_goes_back_to_running_when_adopted(self) -> None:
+        for state in ("health-checking", "checkpointing"):
+            with self.subTest(state):
+                self.reset()
+                a = self.go("a").lease
+                self.broker.transition(a.lease_id, state)
+                self.later().recover()
+                self.assertEqual(self.store.get_lease(a.lease_id).state, "running")
+
+    def test_a_lease_in_a_pause_or_a_wait_keeps_that_state_when_adopted(self) -> None:
+        for state in ("rate-limited", "waiting-on-dependency"):
+            with self.subTest(state):
+                self.reset()
+                a = self.go("a").lease
+                self.broker.transition(a.lease_id, state)
+                self.later().recover()
+                self.assertEqual(self.store.get_lease(a.lease_id).state, state)
+
+    def test_recover_leaves_what_this_broker_started_alone(self) -> None:
+        self.go("a")
+        self.assertEqual((self.broker.recover(), self.claude.located), ([], []))
+
+    def test_recover_twice_settles_each_lease_once(self) -> None:
+        a, b = self.go("a").lease, self.go("b").lease
+        self.claude.procs["fake:2"].alive = False
+        later = self.later()
+        self.assertEqual({r.lease_id: r.outcome for r in later.recover()}, {a.lease_id: "adopted", b.lease_id: "gone"})
+        self.assertEqual((later.recover(), len(self.payloads("broker-recovered"))), ([], 2))
+
+    def test_a_lease_that_stays_unverified_is_asked_about_again_and_adopted_once_it_can_be_shown(self) -> None:
+        a = self.go("a").lease
+        self.claude.unverified = "ownership cannot be shown"
+        later = self.later()
+        self.assertEqual([r.outcome for r in later.recover()], ["operator-required"])
+        self.assertEqual([r.outcome for r in later.recover()], ["operator-required"])
+        self.assertEqual((self.store.get_lease(a.lease_id).state, len(self.claude.located)), ("reconciling", 2))
+        self.claude.unverified = None  # the operator fixed what hid it
+        self.assertEqual([r.outcome for r in later.recover()], ["adopted"])
+        now = self.store.get_lease(a.lease_id)
+        self.assertEqual((now.state, now.handle, later.owns(a.lease_id), len(self.claude.started)), ("running", "fake:1", True, 1))
+
+    def test_a_launch_that_crashed_in_this_session_after_spawning_is_adopted_with_its_handle_recorded(self) -> None:
+        self.claude.crash_after_spawn = Crash()
+        with self.assertRaises(Crash):
+            self.go("a")
+        self.claude.crash_after_spawn = None
+        lease = self.store.live_leases()[0]
+        self.assertEqual((lease.state, lease.handle, lease.epoch), ("starting", None, self.broker.epoch))
+        [r] = self.broker.recover()
+        now = self.store.get_lease(lease.lease_id)
+        self.assertEqual((r.outcome, now.state, now.handle, self.broker.owns(lease.lease_id)), ("adopted", "running", "fake:1", True))
+        self.assertEqual(len(self.claude.started), 1)
+
+    def test_a_launch_that_crashed_in_this_session_before_spawning_is_released_failed(self) -> None:
+        self.claude.explode = Crash()
+        with self.assertRaises(Crash):
+            self.go("a")
+        self.claude.explode = None
+        lease = self.store.live_leases()[0]
+        self.assertEqual(lease.state, "starting")
+        [r] = self.broker.recover()
+        self.assertEqual((r.outcome, self.store.get_lease(lease.lease_id).final_state), ("gone", "failed"))
+
+    def test_a_lease_that_is_reserved_and_waiting_for_its_turn_is_not_recovered(self) -> None:
+        self.store.create_root("s", max_live=1)
+        a = self.go("a", root="s").lease
+        b = self.go("b", root="s")
+        self.assertEqual(b.status, "queued")
+        self.store.release(a.lease_id, a.fencing_token, "completed", termination_confirmed=True)  # an operator frees the slot: b is reserved, not started
+        waiting = self.store.lease_for_request(b.request_id)
+        self.assertEqual(waiting.state, "reserved")
+        self.assertEqual((self.broker.recover(), self.claude.located), ([], []))
+        self.assertEqual(self.store.get_lease(waiting.lease_id).fencing_token, waiting.fencing_token)
+        self.broker.pump()
+        self.assertEqual((self.store.get_lease(waiting.lease_id).state, len(self.claude.started)), ("running", 2))
+
+    def test_a_reserved_lease_from_an_older_session_is_not_waiting_to_start_and_is_reconciled(self) -> None:
+        a = self.go("a").lease
+        later = self.later()
+        con = sqlite3.connect(self.path)
+        try:
+            with con:
+                con.execute("UPDATE leases SET state = 'reserved', handle = NULL, epoch = ? WHERE lease_id = ?", (later.epoch - 1, a.lease_id))
+        finally:
+            con.close()
+        [r] = later.recover()
+        now = self.store.get_lease(a.lease_id)
+        self.assertEqual((r.lease_id, r.outcome, now.state, now.handle), (a.lease_id, "adopted", "running", "fake:1"))
+
+    def test_a_lease_that_was_released_while_recovering_is_skipped(self) -> None:
+        self.go("a")
+        later = self.later()
+        with patch.object(self.store, "takeover", side_effect=InvalidTransition("lease already released")):
+            self.assertEqual(later.recover(), [])
+
+    def test_a_lease_whose_token_changed_under_it_is_skipped(self) -> None:
+        self.go("a")
+        later = self.later()
+        with patch.object(self.store, "takeover", side_effect=StaleFence("someone else holds it")):
+            self.assertEqual(later.recover(), [])
+        self.assertEqual(self.claude.located, [])
+
+    def test_a_slot_freed_by_recovery_moves_the_queue(self) -> None:
+        self.store.create_root("s", max_live=1)
+        a = self.go("a", root="s").lease
+        self.go("b", root="s")  # queued behind a
+        self.claude.procs["fake:1"].alive = False
+        later = self.later()
+        later.recover()
+        self.assertEqual(self.store.get_lease(a.lease_id).final_state, "failed")
+        self.assertEqual(self.payloads("broker-request-lost", "s"), [{"work_package": "b"}])  # its task was in the dead broker's memory
 
 
 if __name__ == "__main__":
