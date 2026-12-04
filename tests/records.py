@@ -68,3 +68,18 @@ def calculation_record(calculation_id: str = "calc-1", **over):  # type: ignore[
     }
     rec.update(over)
     return rec
+
+
+def api_reference_record(reference_id: str = "ref-1", *, page: bytes = b"", **over):  # type: ignore[no-untyped-def]
+    """An ApiReference record in the text conventions `hivesos/apiref.py` reads: JSON lists for the parameters and required fields, JSON for the call."""
+    rec = {
+        "schema_version": 1, "record_type": "api-reference", "root_id": "root-1", "round": 1, "snapshot_sha256": SNAP, "created_at": "2026-12-04T12:00:00Z",
+        "producer_invocation": "inv-worker", "actual_model": "claude-sonnet-5-5", "actual_effort": "high", "references": [],
+        "reference_id": reference_id, "call_id": "call-1", "provider": "example", "endpoint_or_method_or_flag": "POST /v1/items",
+        "official_url": "https://docs.example.com/api/items", "retrieval_timestamp": "2026-12-04T12:05:00Z", "content_sha_256": sha(page),
+        "documentation_or_api_version": "v1", "parameters": json.dumps(["name", "size"]), "required_fields": json.dumps(["name"]),
+        "enums_and_constraints_read": "size is one of small, large", "call_as_planned_and_as_made": json.dumps({"planned": "POST /v1/items name=a size=small", "made": None}),
+        "verdict": "matches", "limitations": "none known",
+    }
+    rec.update(over)
+    return rec

@@ -72,7 +72,7 @@ def _claim_ok(row: object) -> bool:
             and (row["eval_id"] is None or (isinstance(row["eval_id"], str) and ID_RE.fullmatch(row["eval_id"]) is not None)))
 
 
-def _contains(kind: str, text: str, body: bytes) -> bool:
+def contains(kind: str, text: str, body: bytes) -> bool:
     decoded = body.decode("utf-8", errors="replace")
     if kind == "quotation":
         return text in decoded
@@ -125,12 +125,12 @@ def _fact(row: Mapping[str, Any], sources: Sources, problems: set[str]) -> str:
     if kind == "number":
         found = text in figures
     elif kind in NEEDS_REFERENCE:
-        found = any(k == "api-reference" and _contains(kind, text, body) for k, body in resolved)
-        if not found and any(_contains(kind, text, body) for _, body in resolved):
+        found = any(k == "api-reference" and contains(kind, text, body) for k, body in resolved)
+        if not found and any(contains(kind, text, body) for _, body in resolved):
             problems.add(f"flag-without-apireference:{cid}")
             return "needs-evidence"
     else:
-        found = any(_contains(kind, text, body) for _, body in resolved)
+        found = any(contains(kind, text, body) for _, body in resolved)
     if found:
         return "grounded"
     if resolved or figures:

@@ -49,7 +49,7 @@ flowchart TB
 | Path | Contents |
 |---|---|
 | `HIVESOS.md` | The canonical specification |
-| `hivesos/` | Code: registry loader, budgets, state store, catalog and session lock, argument builders, process-tree control, broker, supervisor, backoff and capacity rules, isolation, workspace and integration, evidence manifests, eval admission and replay, the round ledger and release receipt, security triggers, scan record verification, judge reconciliation, computed figures, grounding, auth-mode reading, read-only inventory, secret redaction, spec generator |
+| `hivesos/` | Code: registry loader, budgets, state store, catalog and session lock, argument builders, process-tree control, broker, supervisor, backoff and capacity rules, isolation, workspace and integration, evidence manifests, eval admission and replay, the round ledger and release receipt, security triggers, scan record verification, judge reconciliation, computed figures, grounding, API documentation checks, auth-mode reading, read-only inventory, secret redaction, spec generator |
 | `registry/`, `policies/` | Generated from the specification |
 | `docs/` | This document, the audit protocol, the security model, the generated role catalog, plans, learnings |
 | `examples/` | Runnable demos |
