@@ -31,3 +31,4 @@ Every control showed as caught and the output said `FAKE_PASS`.
 - A negative control is only evidence if its failure names the check it targets.
 - Keep the guard in the registry test, so a later fixture cannot add a crash-only control.
 - The runner still counts a crash as a failure, because a real implementation that crashes has not passed.
+- Bound every loop in a sabotage. A partial-catalog fault that looped on a repeated cursor hung the whole run, because the runner has no timeout. The fixture now caps it at 50 pages. A runner timeout that works on all three platforms is not built yet.

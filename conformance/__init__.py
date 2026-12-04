@@ -15,10 +15,10 @@ __all__ = ["EVAL_IDS", "Fixture", "Impl", "Result", "Run", "execute", "fixtures"
 
 def fixtures() -> dict[str, Fixture]:
     """Every registered fixture by eval id."""
-    from conformance import audit, evidence
+    from conformance import audit, evidence, models
 
     found: dict[str, Fixture] = {}
-    for group in (audit.FIXTURES, evidence.FIXTURES):
+    for group in (audit.FIXTURES, evidence.FIXTURES, models.FIXTURES):
         for fixture in group:
             assert fixture.eval_id in EVAL_IDS and fixture.eval_id not in found, fixture.eval_id
             found[fixture.eval_id] = fixture
