@@ -31,7 +31,7 @@ flowchart TB
 | Isolation | Platform-correct path containment, secret scan that names files and kinds and never values, staging of clean copies for read-only audit, proof that nothing was written | 4.1 | Built (`hivesos/isolation.py`). Nothing calls it yet: the audit runner (S6) will |
 | Workspace and integration | Audited base snapshot, worker copy of exactly that base, patches tied to the hash they were made on, one writer per file through store scopes, a merge that stops on any conflict and checks a merged candidate before it writes | 5.1 | Built (`hivesos/workspace.py`). Nothing calls it yet: the audit loop (S6) and the fixture runner (S8) will |
 | Provider adapters | One interface (discover, probe, start, poll, collect, cancel) over Claude Code, Codex and computer use | 4 | Argument builders (`hivesos/argv.py`), process-tree control (`hivesos/proctree.py`) and the `start`, `poll` and `cancel` interface with a fake are built. Real adapters are planned |
-| Evidence and evals | Hashed manifests, locked evals, independent replay | 7 | Planned |
+| Evidence and evals | Hashed manifests, locked evals, independent replay | 7 | Canonical hashing, the eval lock and the manifest verifier are built (`hivesos/evidence.py`). Replay is planned |
 | Audit loop and judges | Three rounds, ten criteria, adjudication, release receipt | 7, 8 | Planned |
 | Profiles | software-engineering, content-writing, research-analysis, strategic-planning, computer-use, hybrid-project | 8, 9 | Planned |
 
@@ -49,7 +49,7 @@ flowchart TB
 | Path | Contents |
 |---|---|
 | `HIVESOS.md` | The canonical specification |
-| `hivesos/` | Code: registry loader, budgets, state store, catalog and session lock, argument builders, process-tree control, broker, supervisor, backoff and capacity rules, isolation, workspace and integration, auth-mode reading, read-only inventory, secret redaction, spec generator |
+| `hivesos/` | Code: registry loader, budgets, state store, catalog and session lock, argument builders, process-tree control, broker, supervisor, backoff and capacity rules, isolation, workspace and integration, evidence manifests, auth-mode reading, read-only inventory, secret redaction, spec generator |
 | `registry/`, `policies/` | Generated from the specification |
 | `docs/` | This document, the audit protocol, the security model, the generated role catalog, plans, learnings |
 | `examples/` | Runnable demos |
