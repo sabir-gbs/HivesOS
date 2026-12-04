@@ -414,7 +414,7 @@ class ReviewGateTests(unittest.TestCase):
 
     def test_bad_reviews_are_refused(self) -> None:
         for bad in ([Review("security-auditor", "bad id", SNAP, "completed")], [Review("security-auditor", "inv", "abc", "completed")],
-                    [Review("security-auditor", "inv", SNAP, "done")], [Review("", "inv", SNAP, "completed")], ["security-auditor"]):
+                    [Review("security-auditor", "inv", SNAP, "done")], [Review("", "inv", SNAP, "completed")], ["security-auditor"], "security-auditor", 5, None):
             with self.subTest(bad), self.assertRaises(ValueError):
                 review_gate(self.sensitive, bad, snapshot=SNAP)  # type: ignore[arg-type]
         with self.assertRaises(ValueError):

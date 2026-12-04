@@ -4,7 +4,8 @@
 `release_receipt` reads a round ledger and returns one `Receipt`: canonical bytes and their SHA-256. The same inputs always give the same bytes,
 so a receipt is reproducible, and a caller gets a fresh copy of the record each time, so it cannot be edited in place.
 
-The status is `blocked` when a mandatory eval failed on the final snapshot or a mandatory or critical finding is unresolved, `incomplete` when anything
+The status is `blocked` when a mandatory eval failed on the final snapshot, a mandatory or critical finding is unresolved, a security-sensitive change lacks
+a completed `security-auditor` review besides both primary auditors on the final snapshot, or a critical or high security finding is open, `incomplete` when anything
 needed is missing or unverified (an open round, an eval with no passing result on the final snapshot, no mandatory eval at all, a final score below
 100, no judge verdict, a manifest with a problem or no manifest), and `accepted` only when none of that applies. A high rubric score never outweighs a
 failing or unverified mandatory eval, and zero mandatory evals is unverified, never a pass. `accepted` is specification acceptance: the receipt always
@@ -14,7 +15,9 @@ Every count is computed here from the ledger. Each unique mandatory eval is coun
 
 Known limits (shortcuts), each with its upgrade path:
 - Platforms, auth modes, substitutions, runtime limits, rationales and risks are recorded as the caller gives them. Reading them from the store,
-  the auth reader and the model catalog is the audit loop's job (S6e).
+  the auth reader and the model catalog is the audit loop's job.
+- The security section (HIVESOS.md section 7.5 item 5) is built from a `Check`, the reviews and the security findings the caller passes. Running
+  the check on the snapshot diff and the reviewers is the audit loop's job. With no check the receipt is `incomplete`, never `accepted`.
 - The receipt is bytes in memory. Writing it to disk and the store, and signing it, are later work.
 """
 from __future__ import annotations
@@ -27,10 +30,13 @@ from typing import Any, Mapping, Sequence
 
 from hivesos.evidence import canonical, digest
 from hivesos.rounds import CRITERIA, LAST_ROUND, STATUSES, TOP_SCORE, Ledger, total
+from hivesos.security import Check, Match, Review, check_reviews, review_gate
 from hivesos.store import ID_RE
 from hivesos.workspace import SHA256
 
 VERSION = 1
+SEVERITIES = ("critical", "high", "medium", "low")
+BLOCKING = ("critical", "high")  # an open security finding of these severities blocks acceptance (section 7.5 item 5)
 TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
@@ -90,6 +96,35 @@ def _mapping(values: object, what: str) -> Mapping[Any, Any]:
     return values
 
 
+def _security_check(value: object) -> Check | None:
+    if value is None:
+        return None
+    if not isinstance(value, Check):
+        raise ValueError("security_check must be a Check")
+    hash_ok = value.policy_sha256 is None or (isinstance(value.policy_sha256, str) and SHA256.fullmatch(value.policy_sha256) is not None)
+    shape_ok = (isinstance(value.sensitive, bool) and isinstance(value.matches, tuple) and isinstance(value.reasons, tuple)
+                and all(isinstance(m, Match) and all(isinstance(x, str) and x for x in (m.trigger, m.category, m.path, m.pattern)) and m.kind in ("path", "content") for m in value.matches)
+                and all(isinstance(r, str) and r for r in value.reasons))
+    if not (hash_ok and shape_ok) or not (value.sensitive or not (value.matches or value.reasons)):
+        raise ValueError("security_check is malformed or contradicts itself")
+    return value
+
+
+def _security_findings(values: object) -> list[dict[str, Any]]:
+    if not isinstance(values, (list, tuple)):
+        raise ValueError("security findings must be a list")
+    rows = []
+    for row in values:
+        if not isinstance(row, dict) or set(row) != {"finding_id", "severity", "closed"} or not isinstance(row["closed"], bool):
+            raise ValueError("every security finding needs finding_id, severity and a boolean closed")
+        if not (isinstance(row["finding_id"], str) and ID_RE.fullmatch(row["finding_id"])) or row["severity"] not in SEVERITIES:
+            raise ValueError("a security finding needs a valid id and a severity of " + ", ".join(SEVERITIES))
+        rows.append(row)
+    if len({r["finding_id"] for r in rows}) != len(rows):
+        raise ValueError("a security finding id appears once")
+    return sorted(rows, key=lambda r: r["finding_id"])
+
+
 # ---- the receipt --------------------------------------------------------------------------------
 
 
@@ -98,9 +133,11 @@ def release_receipt(
     rejected: Sequence[Mapping[str, str]] = (), deferred: Sequence[Mapping[str, str]] = (), substitutions: Sequence[Mapping[str, str]] = (),
     platform_results: Mapping[str, Mapping[str, str]] | None = None, auth_modes: Mapping[str, str] | None = None,
     runtime_limits: Mapping[str, int | str] | None = None, risks: Sequence[str] = (),
+    security_check: Check | None = None, security_reviews: Sequence[Review] = (), security_findings: Sequence[Mapping[str, object]] = (),
 ) -> Receipt:
     """The receipt for one root task. `manifests` maps a round to the hash of its evidence manifest and `manifest_problems` are the verifier's reasons
-    for the final manifest. `unresolved` rows are {finding_id, severity, mandatory}."""
+    for the final manifest. `unresolved` rows are {finding_id, severity, mandatory}. `security_check` is the result of the trigger check on the final
+    diff, `security_reviews` the reviews of the sensitive change and `security_findings` rows of {finding_id, severity, closed}."""
     if not isinstance(ledger, Ledger):
         raise TypeError("release_receipt takes a Ledger")
     if not (isinstance(created_at, str) and TIMESTAMP.fullmatch(created_at)):
@@ -134,6 +171,9 @@ def release_receipt(
                 raise ValueError("a platform result is an eval id and one of " + ", ".join(STATUSES))
             platforms_in[platform][eval_id] = status
     risk_list = _texts(risks, "a risk")
+    sec_check = _security_check(security_check)
+    check_reviews(security_reviews)
+    sec_findings = _security_findings(security_findings)
 
     views = [v for v in (ledger.view(n) for n in range(1, LAST_ROUND + 1)) if v is not None]
     final = views[-1] if views else None
@@ -171,6 +211,19 @@ def release_receipt(
         else:
             minor.append(finding_id)
 
+    gate = review_gate(sec_check, security_reviews, snapshot=final.snapshot) if sec_check is not None and final is not None else None
+    if sec_check is None:
+        incomplete.append("security-check-missing")
+    if gate is not None:
+        blocked += [f"security:{r}" for r in gate.reasons]
+    for row in sec_findings:
+        if row["closed"]:
+            continue
+        if row["severity"] in BLOCKING:
+            blocked.append(f"security-finding-open:{row['finding_id']}")
+        else:
+            minor.append(row["finding_id"])
+
     reasons = sorted(set(blocked) | set(incomplete))
     status = "blocked" if blocked else "incomplete" if incomplete else "accepted"
     every = set(evals)
@@ -194,5 +247,14 @@ def release_receipt(
         "auth_modes": modes, "runtime_limits": limits, "substitutions": substitution_rows,
         "rejected_findings": rejected_rows, "deferred_findings": deferred_rows,
         "unresolved_risks": sorted(set(risk_list) | set(minor)),
+        "security": {
+            "checked": sec_check is not None, "sensitive": sec_check.sensitive if sec_check else None,
+            "policy_sha256": sec_check.policy_sha256 if sec_check else None, "check_reasons": list(sec_check.reasons) if sec_check else [],
+            "matches": [{"trigger": m.trigger, "category": m.category, "path": m.path, "kind": m.kind, "pattern": m.pattern} for m in sec_check.matches] if sec_check else [],
+            "snapshot": final.snapshot if final else None, "gate": gate.status if gate else None, "gate_reasons": list(gate.reasons) if gate else [],
+            "reviews": sorted(({"role": r.role, "invocation": r.invocation, "snapshot": r.snapshot, "status": r.status} for r in security_reviews),
+                              key=lambda r: (r["role"], r["invocation"], r["snapshot"], r["status"])),
+            "findings": sec_findings,
+        },
     }
     return Receipt(canonical(record), digest(record))

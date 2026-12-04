@@ -6,6 +6,7 @@ import unittest
 from hivesos.evidence import canonical, digest
 from hivesos.receipt import Receipt, release_receipt, verify_receipt
 from hivesos.rounds import Ledger, Plan
+from hivesos.security import Check, Match, Review
 from tests.records import sha
 
 S1, S2, S3 = (sha(f"snapshot {n}".encode()) for n in (1, 2, 3))
@@ -13,6 +14,10 @@ M1, M2, M3 = (sha(f"manifest {n}".encode()) for n in (1, 2, 3))
 RUBRIC = tuple(f"crit-{n}" for n in range(1, 11))
 TENS = {c: 10 for c in RUBRIC}
 WHEN = "2026-12-05T09:00:00Z"
+POLICY = sha(b"policy")
+PLAIN = Check(False, (), (), POLICY)
+HIT = Match("ci-release", "ci and release", ".github/workflows/ci.yml", "path", ".github/**")
+SENSITIVE = Check(True, (HIT,), (), POLICY)
 PLANS = {
     1: ("F-1", "ev-1", "base-1", S1),
     2: ("F-2", "ev-2", "base-2", S2),
@@ -34,7 +39,7 @@ def build(findings: bool = True, stop_at: int = 3, close_all: bool = True) -> Le
 
 
 def receipt(ledger: Ledger, **kw) -> Receipt:  # type: ignore[no-untyped-def]
-    args = dict(manifests={1: M1, 2: M2, 3: M3}, created_at=WHEN)
+    args = dict(manifests={1: M1, 2: M2, 3: M3}, created_at=WHEN, security_check=PLAIN)
     args.update(kw)
     return release_receipt(ledger, **args)
 
@@ -323,6 +328,133 @@ class RecordedFactsTests(unittest.TestCase):
     def test_a_ledger_is_required(self) -> None:
         with self.assertRaises(TypeError):
             release_receipt({"rounds": []}, manifests={}, created_at=WHEN)  # type: ignore[arg-type]
+
+
+def review(role: str, snapshot: str = S3, status: str = "completed", invocation: str | None = None) -> Review:
+    return Review(role, invocation or f"inv-{role}", snapshot, status)
+
+
+ALL = [review("opus-auditor"), review("sol-auditor"), review("security-auditor")]
+
+
+class SecurityTests(unittest.TestCase):
+    """HIVESOS.md section 7.5 item 5 and RT-24: the receipt lists each trigger match, the security-auditor invocation, the policy hash, the snapshot
+    and the closure of each security finding, and a security-sensitive change without its review blocks release."""
+
+    def rec(self, check=SENSITIVE, reviews=tuple(ALL), findings=(), ledger=None):  # type: ignore[no-untyped-def]
+        return receipt(ledger or build(), security_check=check, security_reviews=reviews, security_findings=findings).record()
+
+    def test_a_sensitive_change_with_all_three_reviews_on_the_final_snapshot_is_accepted_and_listed(self) -> None:
+        rec = self.rec()
+        self.assertEqual((rec["status"], rec["reasons"]), ("accepted", []))
+        sec = rec["security"]
+        self.assertEqual((sec["checked"], sec["sensitive"], sec["policy_sha256"], sec["snapshot"], sec["gate"], sec["gate_reasons"]), (True, True, POLICY, S3, "ok", []))
+        self.assertEqual(sec["matches"], [{"trigger": "ci-release", "category": "ci and release", "path": ".github/workflows/ci.yml", "kind": "path", "pattern": ".github/**"}])
+        self.assertEqual([(r["role"], r["invocation"], r["snapshot"], r["status"]) for r in sec["reviews"]],
+                         [("opus-auditor", "inv-opus-auditor", S3, "completed"), ("security-auditor", "inv-security-auditor", S3, "completed"), ("sol-auditor", "inv-sol-auditor", S3, "completed")])
+
+    def test_a_change_that_is_not_sensitive_is_accepted_and_still_records_the_policy_hash(self) -> None:
+        rec = self.rec(PLAIN, reviews=())
+        self.assertEqual((rec["status"], rec["security"]["sensitive"], rec["security"]["policy_sha256"], rec["security"]["gate"]), ("accepted", False, POLICY, "ok"))
+
+    def test_a_receipt_with_no_security_check_is_incomplete_and_says_so(self) -> None:
+        rec = receipt(build(), security_check=None).record()
+        self.assertEqual((rec["status"], rec["reasons"]), ("incomplete", ["security-check-missing"]))
+        self.assertEqual((rec["security"]["checked"], rec["security"]["sensitive"], rec["security"]["gate"]), (False, None, None))
+        self.assertEqual(release_receipt(build(), manifests={1: M1, 2: M2, 3: M3}, created_at=WHEN).record()["reasons"], ["security-check-missing"])
+
+    def test_a_sensitive_change_blocks_release_when_a_review_is_missing_stale_blocked_or_unfinished(self) -> None:
+        cases = {
+            "security:security-review-missing": [review("opus-auditor"), review("sol-auditor")],
+            "security:security-review-stale": [review("opus-auditor"), review("sol-auditor"), review("security-auditor", S2)],
+            "security:security-review-blocked": [review("opus-auditor"), review("sol-auditor"), review("security-auditor", status="blocked")],
+            "security:primary-review-missing:opus-auditor": [review("sol-auditor"), review("security-auditor")],
+            "security:primary-review-missing:sol-auditor": [review("opus-auditor"), review("security-auditor")],
+        }
+        for reason, reviews in cases.items():
+            with self.subTest(reason):
+                rec = self.rec(reviews=reviews)
+                self.assertEqual((rec["status"], rec["reasons"], rec["security"]["gate"]), ("blocked", [reason], "BLOCKED"))
+                self.assertEqual(rec["security"]["gate_reasons"], [reason.removeprefix("security:")])
+
+    def test_another_role_never_stands_in_for_the_security_auditor(self) -> None:
+        rec = self.rec(reviews=[review("opus-auditor"), review("sol-auditor"), review("astra-judge"), review("fable-judge")])
+        self.assertEqual((rec["status"], rec["reasons"]), ("blocked", ["security:security-review-missing"]))
+
+    def test_a_content_match_is_listed_with_its_kind_and_pattern(self) -> None:
+        hit = Match("process-launch", "process launch", "hivesos/x.py", "content", r"shell\s*=\s*True")
+        rec = self.rec(Check(True, (hit,), (), POLICY))
+        self.assertEqual(rec["security"]["matches"], [{"trigger": "process-launch", "category": "process launch", "path": "hivesos/x.py", "kind": "content", "pattern": r"shell\s*=\s*True"}])
+
+    def test_a_blocked_review_is_recorded_as_blocked(self) -> None:
+        rec = self.rec(reviews=[review("opus-auditor"), review("sol-auditor"), review("security-auditor", status="blocked", invocation="inv-sec-1")])
+        self.assertEqual([(r["role"], r["status"]) for r in rec["security"]["reviews"]], [("opus-auditor", "completed"), ("security-auditor", "blocked"), ("sol-auditor", "completed")])
+
+    def test_a_check_that_failed_closed_blocks_release_without_the_review_and_keeps_its_reason(self) -> None:
+        failed = Check(True, (), ("policy-missing", "marked:owner"), None)
+        rec = self.rec(failed, reviews=ALL[:2])
+        self.assertEqual((rec["status"], rec["reasons"]), ("blocked", ["security:security-review-missing"]))
+        self.assertEqual((rec["security"]["policy_sha256"], rec["security"]["check_reasons"], rec["security"]["matches"]), (None, ["policy-missing", "marked:owner"], []))
+
+    def test_an_open_critical_or_high_security_finding_blocks_acceptance(self) -> None:
+        for severity in ("critical", "high"):
+            with self.subTest(severity):
+                rec = self.rec(findings=[{"finding_id": "SF-1", "severity": severity, "closed": False}])
+                self.assertEqual((rec["status"], rec["reasons"]), ("blocked", ["security-finding-open:SF-1"]))
+
+    def test_an_open_medium_or_low_finding_is_listed_as_a_risk_and_does_not_block(self) -> None:
+        rec = self.rec(findings=[{"finding_id": "SF-2", "severity": "medium", "closed": False}, {"finding_id": "SF-3", "severity": "low", "closed": False}])
+        self.assertEqual((rec["status"], rec["unresolved_risks"]), ("accepted", ["SF-2", "SF-3"]))
+
+    def test_the_closure_of_each_security_finding_is_recorded_sorted(self) -> None:
+        rows = [{"finding_id": "SF-9", "severity": "high", "closed": True}, {"finding_id": "SF-1", "severity": "critical", "closed": True}, {"finding_id": "SF-5", "severity": "low", "closed": False}]
+        rec = self.rec(findings=rows)
+        self.assertEqual((rec["status"], [(f["finding_id"], f["severity"], f["closed"]) for f in rec["security"]["findings"]]),
+                         ("accepted", [("SF-1", "critical", True), ("SF-5", "low", False), ("SF-9", "high", True)]))
+        self.assertEqual(rec["unresolved_risks"], ["SF-5"])
+
+    def test_security_findings_do_not_change_the_eval_counts_or_the_finding_totals(self) -> None:
+        plain, with_findings = self.rec(PLAIN, reviews=()), self.rec(findings=[{"finding_id": "SF-1", "severity": "high", "closed": True}])
+        self.assertEqual((plain["evals"], plain["findings"]), (with_findings["evals"], with_findings["findings"]))
+
+    def test_the_order_of_reviews_and_findings_does_not_change_the_receipt(self) -> None:
+        rows = [{"finding_id": "SF-1", "severity": "low", "closed": True}, {"finding_id": "SF-2", "severity": "low", "closed": True}]
+        one = receipt(build(), security_check=SENSITIVE, security_reviews=ALL, security_findings=rows)
+        two = receipt(build(), security_check=SENSITIVE, security_reviews=list(reversed(ALL)), security_findings=list(reversed(rows)))
+        self.assertEqual((one.body, one.digest), (two.body, two.digest))
+
+    def test_a_release_with_no_round_yet_does_not_crash_and_stays_incomplete(self) -> None:
+        rec = self.rec(ledger=Ledger("root-9"), reviews=())
+        self.assertEqual(rec["status"], "incomplete")
+        self.assertEqual((rec["security"]["snapshot"], rec["security"]["gate"]), (None, None))
+
+    def test_a_security_check_that_is_not_a_check_or_contradicts_itself_is_refused(self) -> None:
+        loose = Match("ci-release", "ci and release", ".github/workflows/ci.yml", "path", ".github/**")
+        for bad in ("sensitive", {"sensitive": True}, Check(False, (HIT,), (), POLICY), Check(False, (), ("policy-missing",), None), Check(True, (), (), "abc"),
+                    Check(1, (), (), POLICY), Check(True, [HIT], (), POLICY), Check(True, (), ["policy-missing"], POLICY),  # type: ignore[arg-type]
+                    Check(True, ("not a match",), (), POLICY), Check(True, (), (5,), POLICY), Check(True, (), ("",), POLICY),  # type: ignore[arg-type]
+                    Check(True, (Match("t", "c", "p", "path", ""),), (), POLICY), Check(True, (Match("t", "c", "p", "other", "x"),), (), POLICY),
+                    Check(True, (Match("t", "", "p", "path", "x"),), (), POLICY), Check(True, (Match("t", "c", 5, "path", "x"),), (), POLICY),  # type: ignore[arg-type]
+                    Check(True, (loose, "x"), (), POLICY)):  # type: ignore[arg-type]
+            with self.subTest(bad), self.assertRaises(ValueError):
+                self.rec(bad)  # type: ignore[arg-type]
+
+    def test_bad_reviews_and_bad_security_findings_are_refused(self) -> None:
+        good = {"finding_id": "SF-1", "severity": "high", "closed": True}
+        for reviews in ("security-auditor", 5, None, [None], [Review("security-auditor", "bad id", S3, "completed")], [Review("security-auditor", "inv", "abc", "completed")]):
+            with self.subTest(reviews), self.assertRaises(ValueError):
+                self.rec(reviews=reviews)  # type: ignore[arg-type]
+        for findings in ("SF-1", 5, None, [None], [{**good, "extra": 1}], [{"finding_id": "SF-1", "severity": "high"}], [{**good, "finding_id": "bad id"}],
+                         [{**good, "severity": "High"}], [{**good, "severity": ""}], [{**good, "closed": "yes"}], [{**good, "closed": 1}]):
+            with self.subTest(findings), self.assertRaises(ValueError):
+                self.rec(findings=findings)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            self.rec(ledger=Ledger("root-9"), reviews=[None])  # type: ignore[list-item]
+
+    def test_a_duplicate_security_finding_id_is_refused(self) -> None:
+        row = {"finding_id": "SF-1", "severity": "high", "closed": True}
+        with self.assertRaises(ValueError):
+            self.rec(findings=[row, {**row, "closed": False}])
 
 
 if __name__ == "__main__":

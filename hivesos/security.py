@@ -309,14 +309,21 @@ class Gate:
     reasons: tuple[str, ...]
 
 
-def review_gate(result: Check, reviews: Sequence[Review], *, snapshot: str) -> Gate:
-    """Whether a security-sensitive change has the reviews section 7.5 requires on the exact final `snapshot`. A change that is not sensitive needs none."""
-    if not (isinstance(snapshot, str) and SHA256.fullmatch(snapshot)):
-        raise ValueError("the snapshot must be a SHA-256 hex digest")
+def check_reviews(reviews: Sequence[Review]) -> None:
+    """Raises ValueError unless every review has a role, an invocation id, a SHA-256 snapshot and a known status."""
+    if not isinstance(reviews, (list, tuple)):
+        raise ValueError("reviews must be a list")
     for r in reviews:
         if not (isinstance(r, Review) and isinstance(r.role, str) and r.role and isinstance(r.invocation, str) and ID_RE.fullmatch(r.invocation)
                 and isinstance(r.snapshot, str) and SHA256.fullmatch(r.snapshot) and r.status in REVIEW_STATUSES):
             raise ValueError("a review needs a role, an invocation id, a SHA-256 snapshot and a status of " + " or ".join(REVIEW_STATUSES))
+
+
+def review_gate(result: Check, reviews: Sequence[Review], *, snapshot: str) -> Gate:
+    """Whether a security-sensitive change has the reviews section 7.5 requires on the exact final `snapshot`. A change that is not sensitive needs none."""
+    if not (isinstance(snapshot, str) and SHA256.fullmatch(snapshot)):
+        raise ValueError("the snapshot must be a SHA-256 hex digest")
+    check_reviews(reviews)
     if not result.sensitive:
         return Gate("ok", ())
 

@@ -24,6 +24,7 @@ Section 7.5 requires the decision to be made by code, never by a model, and the 
 4. `loosening` compares two policies and reports a removed trigger, path, pattern or narrower scope. A pattern whose text is gone counts as narrowed. `loosening_problems` refuses it unless the new policy's file hash is in the owner's approved set. An approval of the old hash does not carry over.
 5. `review_gate` needs a completed `security-auditor` review of the exact snapshot besides completed `opus-auditor` and `sol-auditor` reviews. A review of another snapshot is `stale`, a blocked one is `blocked`, and no other role is accepted.
 6. `adjudicator_for` and `check_adjudication` read each role's provider from the registry and refuse a judge of the reviewer's own provider.
+7. `release_receipt` takes the check, the reviews and the security findings. It records each match, review, the policy hash, the final snapshot, the gate result and the closure of each finding. A missing or stale review, a blocked reviewer or an open critical or high finding makes the receipt `blocked`. With no check the receipt is `incomplete`: an absent check is never read as "not sensitive".
 
 ## Rules that came out of it
 
@@ -36,12 +37,13 @@ Section 7.5 requires the decision to be made by code, never by a model, and the 
 
 ## Proof
 
-- 56 tests in `tests/test_security.py`: 937 in all, OK on macOS (3.15). `specgen --check` exits 0.
+- 56 tests in `tests/test_security.py` and 17 more in `tests/test_receipt.py`: 954 in all, OK on macOS (3.15). `specgen --check` exits 0.
 - Mutation check in a scratch copy: 102 of 104 killed. Two equivalent mutants are set aside: a diff context of one line (context lines are filtered out anyway) and the order of the two judge roles (they have different providers, so the result is the same).
+- Receipt security section: 52 of 52 mutants killed. They found weak checks of a hand-built `Check` (a non-boolean flag, a list in place of a tuple, an empty pattern, an unknown kind) and a status field that was never asserted, now covered.
 - RT-24 fixtures: a lease or adapter edit matches; a documentation typo does not; a missing policy, a bad diff and a crash fail closed; a loosening without the owner's approval of that hash is refused; a missing, stale or blocked `security-auditor` review blocks release.
 
 ## Not done here
 
-- The release receipt does not yet carry the security section (trigger matches, reviewer invocations, policy hash, closure of each security finding). That is the next change.
+- Nothing yet runs the check on a real snapshot diff or launches the reviewers. The audit loop supplies the check, the reviews and the findings.
 - `policies/security-triggers.json` is a draft for the owner to review. The spec categories are covered, but the patterns are a starting set.
 - Matching is by glob and regular expression on changed lines. It does not parse code, so a risky call built from pieces is not seen. The `security-auditor` review is the second line.
