@@ -119,6 +119,11 @@ def _call(run: Runner, args: Sequence[str], env: Mapping[str, str], timeout: flo
         return None, "", ""
 
 
+def child_env(env: Mapping[str, str]) -> dict[str, str]:
+    """The environment for a command that needs no credential: every provider's credential, routing and override variables removed."""
+    return cli.codex_child_env(cli.claude_child_env(env, client_version=None).env).env
+
+
 # ---- the mode -----------------------------------------------------------------------------------------
 
 
@@ -146,13 +151,13 @@ def _codex_mode(code: int | None, out: str, err: str) -> str:
 # ---- the configuration ----------------------------------------------------------------------------------
 
 
-def _get(env: Mapping[str, str], name: str) -> str | None:
+def env_value(env: Mapping[str, str], name: str) -> str | None:
     """An environment value by name, ignoring case because Windows names are case-insensitive."""
     return next((v for k, v in env.items() if k.upper() == name and isinstance(v, str) and v), None)
 
 
 def _claude_settings(env: Mapping[str, str], home: str | Path, project_dir: str | Path | None) -> list[Path]:
-    user = _get(env, "CLAUDE_CONFIG_DIR")
+    user = env_value(env, "CLAUDE_CONFIG_DIR")
     paths = [(Path(user) if user else Path(home, ".claude")) / "settings.json"]
     if project_dir is not None:
         paths += [Path(project_dir, ".claude", "settings.json"), Path(project_dir, ".claude", "settings.local.json")]
@@ -189,7 +194,7 @@ def claude_config_blockers(env: Mapping[str, str], *, home: str | Path, project_
             if name.upper() in cli.CLAUDE_BILLING and value != "":  # an empty string cancels a variable
                 found.add(f"env:{name.upper()}")
     if windows:
-        appdata = _get(env, "APPDATA")
+        appdata = env_value(env, "APPDATA")
         profiles = Path(appdata, "Anthropic") if appdata else None
     else:
         profiles = Path(home, ".config", "anthropic")
@@ -200,7 +205,7 @@ def claude_config_blockers(env: Mapping[str, str], *, home: str | Path, project_
 
 def codex_config_blockers(env: Mapping[str, str], *, home: str | Path) -> tuple[str, ...]:
     """What the user-level Codex config.toml would do to the login: key names only, sorted, each once."""
-    base = _get(env, "CODEX_HOME")
+    base = env_value(env, "CODEX_HOME")
     path = Path(base) / "config.toml" if base else Path(home, ".codex", "config.toml")
     try:
         with open(path, "rb") as f:
@@ -225,16 +230,14 @@ def codex_config_blockers(env: Mapping[str, str], *, home: str | Path) -> tuple[
 def read_claude(claude: str, *, env: Mapping[str, str], home: str | Path, project_dir: str | Path | None = None,
                 run: Runner = run_cli, windows: bool = WINDOWS, timeout: float = TIMEOUT) -> AuthReading:
     """env is the parent environment. The status command runs under the environment a child would get."""
-    child = cli.claude_child_env(env, client_version=None).env
-    code, out, _ = _call(run, cli.claude_auth_status_argv(claude), child, timeout)
+    code, out, _ = _call(run, cli.claude_auth_status_argv(claude), child_env(env), timeout)
     mode = _claude_mode(code, out)
     found = [] if mode == CLAUDE_SUBSCRIPTION else [f"auth-mode:{CLAUDE}:{mode}"]
     return AuthReading(CLAUDE, mode, tuple(found) + claude_config_blockers(env, home=home, project_dir=project_dir, windows=windows))
 
 
 def read_codex(codex: str, *, env: Mapping[str, str], home: str | Path, run: Runner = run_cli, timeout: float = TIMEOUT) -> AuthReading:
-    child = cli.codex_child_env(env).env
-    code, out, err = _call(run, cli.codex_login_status_argv(codex), child, timeout)
+    code, out, err = _call(run, cli.codex_login_status_argv(codex), child_env(env), timeout)
     mode = _codex_mode(code, out, err)
     found = [] if mode == CODEX_SUBSCRIPTION else [f"auth-mode:{CODEX}:{mode}"]
     return AuthReading(CODEX, mode, tuple(found) + codex_config_blockers(env, home=home))

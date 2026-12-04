@@ -13,7 +13,7 @@ from hivesos import argv, schema
 ROOT = Path(__file__).resolve().parent.parent
 DIR = ROOT / "docs" / "api-references"
 OFFICIAL_HOSTS = {"code.claude.com", "learn.chatgpt.com", "developers.openai.com", "docs.python.org", "learn.microsoft.com",
-                  "pubs.opengroup.org"}
+                  "pubs.opengroup.org", "git-scm.com"}
 EXPECTED = {"claude-code-headless-call", "claude-code-environment-variables", "claude-code-subagent-frontmatter",
             "codex-exec-call", "codex-api-key-variables", "codex-app-server-model-list",
             "python-subprocess-popen", "python-os-killpg", "python-os-kill", "python-os-open-fchmod", "posix-kill-null-signal",
@@ -21,7 +21,10 @@ EXPECTED = {"claude-code-headless-call", "claude-code-environment-variables", "c
             "windows-assignprocesstojobobject", "windows-terminatejobobject", "windows-queryinformationjobobject",
             "windows-getexitcodeprocess", "windows-closehandle",
             "claude-code-auth-status", "claude-code-authentication", "claude-code-api-key-helper", "claude-code-settings-files",
-            "claude-code-credential-variables", "codex-login-status", "codex-auth-credentials", "codex-config-routing-keys"}
+            "claude-code-credential-variables", "codex-login-status", "codex-auth-credentials", "codex-config-routing-keys",
+            "claude-code-version-flag", "codex-version-flag", "git-rev-parse-show-toplevel", "git-status-porcelain", "git-global-options",
+            "python-platform-info", "python-shutil-which"}
+UNDOCUMENTED = {"codex-version-flag"}  # a read-only call whose only source is the installed client's help, recorded as unverified (RT-23)
 UUID = "123e4567-e89b-42d3-a456-426614174000"
 REFS = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(DIR.glob("*.json"))}
 
@@ -41,7 +44,15 @@ class ReferenceRecordTests(unittest.TestCase):
     def test_each_record_is_a_valid_api_reference_that_matches(self) -> None:
         for name, doc in REFS.items():
             self.assertEqual(schema.validate_record(doc), [], name)
-            self.assertEqual((doc["record_type"], doc["verdict"]), ("api-reference", "matches"), name)
+            self.assertEqual(doc["record_type"], "api-reference", name)
+            self.assertEqual(doc["verdict"], "unavailable" if name in UNDOCUMENTED else "matches", name)
+
+    def test_an_undocumented_call_says_so_and_is_read_only(self) -> None:
+        for name in UNDOCUMENTED:
+            doc = REFS[name]
+            self.assertIn("does not describe", doc["enums_and_constraints_read"], name)
+            self.assertIn("read-only", doc["call_as_planned_and_as_made"], name)
+            self.assertIn("unverified", doc["limitations"], name)
 
     def test_each_source_is_an_official_https_page_with_a_hash_and_a_time(self) -> None:
         for name, doc in REFS.items():

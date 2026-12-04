@@ -134,6 +134,11 @@ def codex_login_status_argv(codex: str) -> list[str]:
     return [_absolute(codex, "the codex executable"), "login", "status"]
 
 
+def version_argv(executable: str) -> list[str]:
+    """`<tool> --version` for claude (documented) and codex (in the installed help only, so its result is unverified): docs/api-references/*-version-flag.json."""
+    return [_absolute(executable, "the executable"), "--version"]
+
+
 def _strip(base: Mapping[str, str], names: frozenset[str]) -> tuple[dict[str, str], list[str]]:
     kept, removed = {}, []
     for k, v in base.items():

@@ -96,12 +96,12 @@ class ClaudeModeTests(unittest.TestCase):
 
     def test_the_call_is_the_documented_one_under_a_stripped_environment(self) -> None:
         run = Run(0, status("claude.ai"))
-        parent = {"PATH": "p", "HOME": "h", "ANTHROPIC_API_KEY": SECRET, "claude_code_oauth_token": SECRET, "CLAUDE_CODE_USE_FOUNDRY": "1"}
+        parent = {"PATH": "p", "HOME": "h", "ANTHROPIC_API_KEY": SECRET, "claude_code_oauth_token": SECRET, "CLAUDE_CODE_USE_FOUNDRY": "1", "OPENAI_API_KEY": SECRET}
         before = dict(parent)
         self.read(run, env=parent)
         [(args, env, timeout)] = run.calls
         self.assertEqual(args, [CLAUDE, "auth", "status"])
-        self.assertEqual(env, {"PATH": "p", "HOME": "h"})
+        self.assertEqual(env, {"PATH": "p", "HOME": "h"})  # every provider's credential variables are gone, not only this one's
         self.assertEqual((parent, 0 < timeout <= 60), (before, True))
 
 
@@ -138,7 +138,7 @@ class CodexModeTests(unittest.TestCase):
         self.read(run, env=parent)
         [(args, env, _)] = run.calls
         self.assertEqual(args, [CODEX, "login", "status"])
-        self.assertEqual(env, {"PATH": "p", "ANTHROPIC_API_KEY": SECRET})  # only this provider's variables are removed here
+        self.assertEqual(env, {"PATH": "p"})  # every provider's credential variables are gone, not only this one's
 
 
 class ClaudeConfigTests(Files):
@@ -362,6 +362,14 @@ class ReadTests(Files):
         self.assertTrue(auth.read_codex(CODEX, env={}, home=self.home, run=Run(0, "", "Logged in using ChatGPT\n")).ok)
 
 
+class ChildEnvTests(unittest.TestCase):
+    def test_a_status_command_gets_no_credential_of_any_provider_and_the_rest_is_kept(self) -> None:
+        parent = {"PATH": "p", "HOME": "h", "ANTHROPIC_API_KEY": "a", "openai_api_key": "o", "CODEX_ACCESS_TOKEN": "c", "ANTHROPIC_MODEL": "m", "CLAUDE_CODE_SUBAGENT_EFFORT": "low"}
+        before = dict(parent)
+        self.assertEqual(auth.child_env(parent), {"PATH": "p", "HOME": "h"})
+        self.assertEqual(parent, before)
+
+
 class ReasonVocabularyTests(Files):
     """Only words this module can produce may be stored as a reason, so a buggy reader cannot smuggle text into an event."""
 
@@ -394,7 +402,8 @@ class RunnerTests(unittest.TestCase):
         return auth.run_cli([sys.executable, "-c", code], env if env is not None else dict(os.environ), timeout)
 
     def test_it_returns_the_exit_code_and_both_streams_as_text(self) -> None:
-        self.assertEqual(self.py("import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"), (3, "out\n", "err\n"))
+        # bytes, because a Windows child translates a printed newline to CR LF on its own
+        self.assertEqual(self.py("import sys; sys.stdout.buffer.write(b'out\\n'); sys.stderr.buffer.write(b'err\\n'); sys.exit(3)"), (3, "out\n", "err\n"))
 
     def test_the_child_gets_exactly_the_environment_it_is_given(self) -> None:
         env = dict(os.environ)
@@ -455,11 +464,14 @@ class BuilderTests(unittest.TestCase):
     def test_the_two_status_calls_are_exactly_these_argument_lists(self) -> None:
         self.assertEqual(argv.claude_auth_status_argv(CLAUDE), [CLAUDE, "auth", "status"])
         self.assertEqual(argv.codex_login_status_argv(CODEX), [CODEX, "login", "status"])
+        self.assertEqual(argv.version_argv(CLAUDE), [CLAUDE, "--version"])
         for bad in ("claude", "", "./claude"):
             with self.assertRaises(argv.ArgvError):
                 argv.claude_auth_status_argv(bad)
             with self.assertRaises(argv.ArgvError):
                 argv.codex_login_status_argv(bad)
+            with self.assertRaises(argv.ArgvError):
+                argv.version_argv(bad)
 
 
 if __name__ == "__main__":
