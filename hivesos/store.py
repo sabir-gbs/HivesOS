@@ -35,6 +35,7 @@ HARD_CEILING = 12  # spec section 1: live subagents per root task
 MAX_DEPTH = 2  # spec section 5: depth below the main orchestrator
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 SCOPE_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,127}$")
+NOTE_KIND = re.compile(r"^broker-[a-z][a-z-]{0,63}$")
 PURPOSES = ("work", "independent-review")
 PROVIDER_SCOPE = {"Claude Code": "claude-code", "Codex": "codex"}
 TERMINAL = ("completed", "failed", "timed-out", "cancelled", "blocked")
@@ -495,6 +496,24 @@ class Store:
         sql, args = ("SELECT COUNT(*) FROM leases WHERE holds_slot = 1", ()) if root_id is None else (
             "SELECT COUNT(*) FROM leases WHERE holds_slot = 1 AND root_id = ?", (root_id,))
         return int(self._conn.execute(sql, args).fetchone()[0])
+
+    def live_leases(self, root_id: str | None = None) -> list[Lease]:
+        """Every lease that holds a slot, oldest first."""
+        sql, args = ("SELECT * FROM leases WHERE holds_slot = 1 ORDER BY lease_id", ()) if root_id is None else (
+            "SELECT * FROM leases WHERE holds_slot = 1 AND root_id = ? ORDER BY lease_id", (root_id,))
+        return [_lease(r) for r in self._conn.execute(sql, args)]
+
+    def queued_parent_ids(self, root_id: str) -> list[int]:
+        """The parent of each queued child request, in the order the queue will dispatch them."""
+        return [r[0] for r in self._conn.execute(
+            "SELECT parent_lease_id FROM requests WHERE root_id = ? AND status = 'queued' AND parent_lease_id IS NOT NULL ORDER BY id", (root_id,))]
+
+    def note(self, root_id: str | None, lease_id: int | None, kind: str, **payload: Any) -> None:
+        """Append an event on the broker's behalf. Its kinds are namespaced so it cannot forge a store event."""
+        if not NOTE_KIND.fullmatch(kind):
+            raise ValueError(f"a broker event kind must look like 'broker-some-thing': {kind!r}")
+        with self._tx() as c:
+            self._emit(c, root_id, lease_id, kind, **payload)
 
     def queued_count(self, root_id: str) -> int:
         return int(self._conn.execute("SELECT COUNT(*) FROM requests WHERE status = 'queued' AND root_id = ?", (root_id,)).fetchone()[0])

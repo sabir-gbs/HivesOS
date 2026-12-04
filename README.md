@@ -72,8 +72,9 @@ Three sequential rounds, ten criteria worth ten points each, a strict barrier be
 | Model catalog normalizer, qualification decisions (100% of required evals, regression veto), role selection that never falls back to another family or effort, and the session lock | Working, tested on fixtures. Live discovery needs the provider adapters | `hivesos/catalog.py`, `hivesos/session.py` |
 | Exact command lines and clean child environments for the Claude Code and Codex CLIs, with every flag traced to a recorded official-documentation read. API keys never reach a child | Working, tested. No live call has been made | `hivesos/argv.py`, `docs/api-references/` |
 | Process-tree control on macOS, Linux and Windows: start with no shell and an exact environment, end the whole tree (process group or job object), and say whether the end was confirmed. Logs are created private | Working, tested on all three. No provider has been started through it yet | `hivesos/proctree.py` |
+| The launch broker: preflight blocks (API credentials, secrets in a task, approval bypass, external side effects, a provider with no adapter), one process per granted lease, release only on a confirmed end, parent hand-back on a stalled root, and a secret scanner and redactor | Working on fake adapters, tested. No real provider adapter exists yet, so no provider has been started through it | `hivesos/broker.py`, `hivesos/redact.py` |
 | Record schemas for the 11 section 7 records, generated from the spec, and a strict validator (integers and strings only, unknown keywords refused) | Working, tested | `schemas/`, `hivesos/schema.py` |
-| Model discovery and qualification, provider adapters, broker, audit loop, evidence manifests, release receipts | Planned | [build plan](docs/plans/2026-12-02-implementation-plan.md) |
+| Model discovery and qualification against the live clients, real provider adapters, audit loop, evidence manifests, release receipts | Planned | [build plan](docs/plans/2026-12-02-implementation-plan.md) |
 
 None of the 27 runtime acceptance evals in the specification has been run against a live provider yet. Component tests are not runtime evals.
 

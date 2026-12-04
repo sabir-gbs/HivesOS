@@ -26,8 +26,8 @@ flowchart TB
 | Bootstrap and qualification | Detect clients, discover models and efforts, qualify them against fixtures, lock the session | 3 | Planned |
 | Registry and policies | Roles, routing, timeouts, concurrency | 2, 6 | Generation and budgets done |
 | State store | Durable leases, fencing tokens, append-only events | 5 | Done |
-| Broker and scheduler | The single authority that launches agents: leases, caps, dependency DAG, queues | 5 | Planned |
-| Provider adapters | One interface (discover, probe, start, poll, collect, cancel) over Claude Code, Codex and computer use | 4 | Planned |
+| Broker and scheduler | The single authority that launches agents: leases, caps, dependency DAG, queues | 5 | Launch path built on fake adapters (`hivesos/broker.py`). The dependency DAG and scheduling policy are planned |
+| Provider adapters | One interface (discover, probe, start, poll, collect, cancel) over Claude Code, Codex and computer use | 4 | Argument builders (`hivesos/argv.py`), process-tree control (`hivesos/proctree.py`) and the `start`, `poll` and `cancel` interface with a fake are built. Real adapters are planned |
 | Evidence and evals | Hashed manifests, locked evals, independent replay | 7 | Planned |
 | Audit loop and judges | Three rounds, ten criteria, adjudication, release receipt | 7, 8 | Planned |
 | Profiles | software-engineering, content-writing, research-analysis, strategic-planning, computer-use, hybrid-project | 8, 9 | Planned |
@@ -46,7 +46,7 @@ flowchart TB
 | Path | Contents |
 |---|---|
 | `HIVESOS.md` | The canonical specification |
-| `hivesos/` | Code: registry loader, budgets, state store, spec generator |
+| `hivesos/` | Code: registry loader, budgets, state store, catalog and session lock, argument builders, process-tree control, broker, secret redaction, spec generator |
 | `registry/`, `policies/` | Generated from the specification |
 | `docs/` | This document, the audit protocol, the security model, the generated role catalog, plans, learnings |
 | `examples/` | Runnable demos |

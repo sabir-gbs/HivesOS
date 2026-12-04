@@ -429,5 +429,43 @@ class EventLogTests(Base):
         self.assertEqual(len(self.s.events()), before)
 
 
+class BrokerSupportTests(Base):
+    """The three methods the broker needs: list live leases, find the parents of queued children, append its own events."""
+
+    def test_live_leases_are_the_slot_holders_in_lease_order_and_can_be_filtered_by_root(self) -> None:
+        self.s.create_root("other", max_live=2)
+        a, b, c = self.acq("a").lease, self.acq("b").lease, self.acq("c").lease
+        o = self.acq("o", root="other").lease
+        self.s.release(b.lease_id, b.fencing_token, "completed", termination_confirmed=True)
+        self.assertEqual([x.lease_id for x in self.s.live_leases()], [a.lease_id, c.lease_id, o.lease_id])
+        self.assertEqual([x.lease_id for x in self.s.live_leases("r")], [a.lease_id, c.lease_id])
+        self.assertEqual([x.lease_id for x in self.s.live_leases("other")], [o.lease_id])
+
+    def test_queued_parent_ids_follow_the_order_the_queue_will_dispatch(self) -> None:
+        self.s.create_root("q", max_live=4)
+        p1, p2 = self.acq("p1", root="q").lease, self.acq("p2", root="q").lease
+        granted_child = self.acq("g", root="q", parent_lease_id=p1.lease_id)
+        denied_child = self.acq("deep", root="q", parent_lease_id=granted_child.lease.lease_id)
+        self.assertEqual((granted_child.status, denied_child.status), ("granted", "denied"))  # neither is queued
+        self.acq("p3", root="q")  # fills the root (p1, p2, g, p3), so everything after it queues
+        self.acq("top", root="q")
+        self.acq("k2", root="q", parent_lease_id=p2.lease_id)
+        self.acq("k1", root="q", parent_lease_id=p1.lease_id)
+        self.assertEqual(self.s.queued_count("q"), 3)
+        self.assertEqual(self.s.queued_parent_ids("q"), [p2.lease_id, p1.lease_id])
+        self.assertEqual(self.s.queued_parent_ids("r"), [])
+
+    def test_note_appends_a_broker_event_and_cannot_forge_a_store_event(self) -> None:
+        self.s.note("r", None, "broker-launch-blocked", reasons=["a", "b"])
+        last = self.s.events("r")[-1]
+        self.assertEqual((last["kind"], last["lease_id"], last["payload"]), ("broker-launch-blocked", None, {"reasons": ["a", "b"]}))
+        lease = self.acq("w").lease
+        self.s.note("r", lease.lease_id, "broker-start-refused", reason="x")
+        self.assertEqual(self.s.events("r")[-1]["lease_id"], lease.lease_id)
+        for forged in ("granted", "released", "state", "broker", "broker-", "broker-Upper", "broker-x y", "broker-x\n"):
+            with self.assertRaises(ValueError, msg=forged):
+                self.s.note("r", None, forged)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A fake provider adapter: a process table the test controls, with no process and no provider behind it.
+
+It answers the adapter interface the broker calls (start, poll, cancel) and records what the broker did, so a test can
+assert that nothing was started without a lease and that a process was ended before its slot was released.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+from hivesos.broker import LaunchRefused, LaunchRequest, RunStatus
+from hivesos.proctree import Termination
+from hivesos.store import Lease
+
+
+def pem(label: str, body: str = "AAAA", *, end: bool = True) -> str:
+    """A PEM block built at run time, so that no source line holds a literal private-key header for a scanner to flag."""
+    return f"-----BEGIN {label}-----\n{body}" + (f"\n-----END {label}-----" if end else "")
+
+
+@dataclass
+class FakeProc:
+    state: str = "running"  # what poll() reports: running, exited or failed
+    exit_code: int | None = None
+    detail: str = ""
+    alive: bool = True  # the leader or any child is still running
+    stubborn: bool = False  # cancel() cannot confirm that the tree ended
+
+
+class FakeAdapter:
+    def __init__(self, prefix: str = "fake") -> None:
+        self.prefix = prefix
+        self.procs: dict[str, FakeProc] = {}
+        self.started: list[tuple[int, str]] = []  # (lease id, handle), in start order
+        self.requests: dict[str, LaunchRequest] = {}
+        self.cancelled: list[str] = []
+        self.polls = 0
+        self.refusals: list[str] = []  # each start consumes one: the adapter reports that nothing was started
+        self.explode: BaseException | None = None
+        self.poll_error: BaseException | None = None
+        self.on_poll: Callable[[str], None] | None = None  # runs at the start of every poll, to make something happen mid-pump
+        self.cancel_error: BaseException | None = None
+        self.cancel_detail = "processes are still running after the kill"
+        self.peak = 0
+
+    # ---- the adapter interface ------------------------------------------------------------------
+
+    def start(self, lease: Lease, request: LaunchRequest) -> str:
+        if self.refusals:
+            raise LaunchRefused(self.refusals.pop(0))
+        if self.explode is not None:
+            raise self.explode
+        handle = f"{self.prefix}:{len(self.procs) + 1}"
+        self.procs[handle] = FakeProc()
+        self.started.append((lease.lease_id, handle))
+        self.requests[handle] = request
+        self.peak = max(self.peak, len(self.alive_handles()))
+        return handle
+
+    def poll(self, handle: str) -> RunStatus:
+        self.polls += 1
+        if self.on_poll is not None:
+            self.on_poll(handle)
+        if self.poll_error is not None:
+            raise self.poll_error
+        p = self.procs[handle]
+        return RunStatus(p.state, p.exit_code, p.detail)
+
+    def cancel(self, handle: str) -> Termination:
+        self.cancelled.append(handle)
+        if self.cancel_error is not None:
+            raise self.cancel_error
+        p = self.procs[handle]
+        if p.stubborn:
+            return Termination(False, self.cancel_detail)
+        p.alive = False
+        return Termination(True, "killed")
+
+    # ---- test controls --------------------------------------------------------------------------
+
+    def alive_handles(self) -> list[str]:
+        return [h for h, p in self.procs.items() if p.alive]
+
+    def finish(self, handle: str, code: int = 0, *, children_linger: bool = False) -> None:
+        p = self.procs[handle]
+        p.state, p.exit_code = "exited", code
+        p.alive = children_linger
+
+    def fail(self, handle: str, detail: str = "terminal error") -> None:
+        p = self.procs[handle]
+        p.state, p.detail = "failed", detail  # the provider reported a terminal error, the process may still run

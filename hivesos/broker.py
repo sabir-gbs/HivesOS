@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The broker: the one path that launches agents. HIVESOS.md sections 4, 4.2 and 5.
+
+A request goes through four gates, in this order:
+1. Preflight. A request is blocked, before anything is stored or started, when the environment holds an API credential
+   or routing variable, when the task carries a secret, when it asks to bypass approvals, when it declares an external
+   side effect, or when its provider has no adapter. A block names what was found and never a value (section 4.2).
+2. The store. It grants, queues or denies the request atomically under the caps, the depth limit and the idempotency key.
+3. The adapter. A process is started only for a granted lease, and its handle is recorded in the store at once.
+4. Release. A slot is freed only after the adapter confirms that the whole process tree ended (section 5).
+
+The adapter interface is `start`, `poll` and `cancel`. `start` returns a handle, raises LaunchRefused when it is certain
+nothing was started, and any other exception means a process may exist, so the lease is held for reconciliation and the
+start is never repeated. Silence is not failure: poll never ends a process that reports it is running.
+
+Known limits (shortcuts), each with its upgrade path:
+- One broker, one thread. Concurrent callers need a front end that serialises calls into the broker (S5).
+- A queued request's task lives only in broker memory, so a request that was queued before a restart is released as
+  `blocked` when its turn comes. Upgrade: store the task by reference in a private file (S5, crash recovery).
+- A lease from an older session is left alone: it is not polled and its process is never touched. Reconciling it needs the
+  handle-to-process lookup that the crash recovery stage adds (S5).
+- Handing back a waiting parent ends it with no checkpoint. Upgrade: checkpoint first, then end it (S5).
+- External side effects are always blocked, because the specification defines no record of an owner approval yet.
+- The adapter interface omits discover, probe, collect, resume and usage. The first two belong to discovery (S4, next),
+  the rest to the evidence and resume work (S5 and S6).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from functools import cache
+from typing import Literal, Mapping, Protocol
+
+from hivesos import argv, redact
+from hivesos.proctree import Termination
+from hivesos.registry import load_roles
+from hivesos.store import ID_RE, PROVIDER_SCOPE, Lease, StaleFence, Store
+
+ACTION = re.compile(r"^[a-z][a-z-]{0,31}$")
+
+
+class LaunchRefused(Exception):
+    """The adapter is certain that nothing was started."""
+
+
+class NotOwned(KeyError):
+    """This broker did not start that lease in this session, so it may not act on it."""
+
+
+@dataclass(frozen=True)
+class LaunchRequest:
+    root_id: str
+    work_package: str
+    attempt: int
+    invocation_id: str
+    role: str
+    task: str
+    parent_lease_id: int | None = None
+    purpose: str = "work"
+    resources: tuple[str, ...] = ()
+    permission_mode: str | None = None
+    sandbox: str | None = None
+    side_effects: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class RunStatus:
+    state: Literal["running", "exited", "failed"]  # failed: the provider reported a terminal error, the process may still run
+    exit_code: int | None = None
+    detail: str = ""
+
+
+class Adapter(Protocol):
+    def start(self, lease: Lease, request: LaunchRequest) -> str: ...
+    def poll(self, handle: str) -> RunStatus: ...
+    def cancel(self, handle: str) -> Termination: ...
+
+
+@dataclass(frozen=True)
+class Launch:
+    status: Literal["started", "queued", "denied", "blocked", "start-refused", "start-unknown", "ended"]
+    lease: Lease | None = None
+    reasons: tuple[str, ...] = ()
+    request_id: int = 0
+    existing: bool = False
+
+
+@dataclass
+class _Run:
+    token: int
+    adapter: Adapter
+    handle: str
+    unconfirmed: bool = False  # the end was reported as unconfirmed; say so once
+    poll_failed: bool = False  # the last poll raised; say so once
+
+
+@cache
+def _providers() -> dict[str, str]:
+    return {r.id: PROVIDER_SCOPE[r.provider] for r in load_roles()}
+
+
+class Broker:
+    """env is the live mapping the broker checks at every launch, normally os.environ. It is never copied or logged."""
+
+    def __init__(self, store: Store, adapters: Mapping[str, Adapter], *, env: Mapping[str, str]) -> None:
+        self._store, self._adapters, self._env = store, dict(adapters), env
+        self._pending: dict[int, LaunchRequest] = {}  # request id -> request, held until its process starts
+        self._runs: dict[int, _Run] = {}  # lease id -> what this broker needs to act on the lease
+        self._refusals: dict[int, str] = {}
+        self.epoch = store.begin_session()
+        store.quarantine_unhandled()
+
+    # ---- launching ------------------------------------------------------------------------------
+
+    def launch(self, request: LaunchRequest) -> Launch:
+        provider = _providers().get(request.role)
+        if provider is None:
+            raise ValueError(f"unknown role: {request.role!r}")
+        for value, what in ((request.root_id, "root id"), (request.work_package, "work package"), (request.invocation_id, "invocation id")):
+            if not isinstance(value, str) or not ID_RE.fullmatch(value):
+                raise ValueError(f"invalid {what}: {value!r}")
+        reasons = self._blockers(request, provider)
+        if reasons:
+            self._store.note(request.root_id, None, "broker-launch-blocked", work_package=request.work_package, attempt=request.attempt,
+                             role=request.role, reasons=reasons)
+            return Launch("blocked", reasons=tuple(reasons))
+        out = self._store.acquire(
+            request.root_id, work_package=request.work_package, attempt=request.attempt, invocation_id=request.invocation_id,
+            role=request.role, parent_lease_id=request.parent_lease_id, purpose=request.purpose, resources=request.resources)
+        if out.status == "denied":
+            return Launch("denied", reasons=(out.reason or "",), request_id=out.request_id, existing=out.existing)
+        if not out.existing:
+            self._pending[out.request_id] = request
+        self._start_reserved()
+        lease = self._store.lease_for_request(out.request_id)
+        if lease is None:
+            return Launch("queued", request_id=out.request_id, existing=out.existing)
+        reason = self._refusals.pop(lease.lease_id, None)
+        return Launch(self._status(lease), lease, (reason,) if reason else (), out.request_id, out.existing)
+
+    def _blockers(self, request: LaunchRequest, provider: str) -> list[str]:
+        found = [f"billing-env:{name}" for name in argv.billing_hazards(self._env)]
+        found += [f"secret-in-task:{d}" for d in redact.find_secrets(request.task, self._env)]
+        if request.permission_mode is not None and (not isinstance(request.permission_mode, str)
+                                                    or request.permission_mode not in argv.CLAUDE_PERMISSION_MODES):
+            found.append("unapproved-access:permission-mode")
+        if request.sandbox is not None and (not isinstance(request.sandbox, str) or request.sandbox not in argv.CODEX_SANDBOXES):
+            found.append("unapproved-access:sandbox")
+        for action in request.side_effects:
+            found.append(f"external-side-effect:{action if isinstance(action, str) and ACTION.fullmatch(action) else 'invalid'}")
+        if provider not in self._adapters:
+            found.append(f"no-adapter:{provider}")
+        return found
+
+    @staticmethod
+    def _status(lease: Lease) -> Literal["started", "start-refused", "start-unknown", "ended"]:
+        if not lease.holds_slot:
+            return "start-refused" if lease.handle is None else "ended"
+        return "start-unknown" if lease.state in ("reserved", "starting", "reconciling") else "started"
+
+    def _start_reserved(self) -> None:
+        """Start a process for every lease that was granted and has none. Each lease is tried once per call, so a start that
+        fails to move its lease out of `reserved` cannot spin the broker."""
+        tried: set[int] = set()
+        again = True
+        while again:
+            again = False
+            for lease in self._store.live_leases():
+                if lease.state == "reserved" and lease.epoch == self.epoch and lease.lease_id not in tried:
+                    tried.add(lease.lease_id)
+                    self._start(lease)
+                    again = True
+                    break
+
+    def _start(self, lease: Lease) -> None:
+        request = self._pending.pop(lease.request_id, None)
+        if request is None:
+            self._store.note(lease.root_id, lease.lease_id, "broker-request-lost", work_package=lease.work_package)
+            self._store.release(lease.lease_id, lease.fencing_token, "blocked", termination_confirmed=True)  # nothing was started
+            return
+        adapter, token = self._adapters[lease.provider], lease.fencing_token
+        self._store.transition(lease.lease_id, token, "starting")
+        try:
+            handle = adapter.start(lease, request)
+            if not isinstance(handle, str) or not handle:
+                raise ValueError("the adapter returned no handle")
+        except LaunchRefused as exc:
+            reason = self._refusals[lease.lease_id] = redact.redact(str(exc), self._env)
+            self._store.note(lease.root_id, lease.lease_id, "broker-start-refused", reason=reason)
+            self._store.release(lease.lease_id, token, "failed", termination_confirmed=True)
+        except Exception as exc:  # a process may exist: keep the slot and never start again
+            self._store.transition(lease.lease_id, token, "reconciling")
+            self._store.note(lease.root_id, lease.lease_id, "broker-start-unknown", error=redact.redact(str(exc), self._env))
+        else:
+            self._store.record_handle(lease.lease_id, token, handle)
+            self._runs[lease.lease_id] = _Run(token, adapter, handle)
+
+    # ---- running leases -------------------------------------------------------------------------
+
+    def pump(self) -> list[Lease]:
+        """Poll every lease this broker started, end the ones that finished, resolve stalls. Returns the leases released."""
+        done: list[Lease] = []
+        self._start_reserved()
+        for lease in self._store.live_leases():
+            run = self._runs.get(lease.lease_id)
+            if run is None or not self._holds(lease, run):
+                continue
+            try:
+                status = run.adapter.poll(run.handle)
+            except Exception as exc:  # a failing poll proves nothing about the process
+                if not run.poll_failed:
+                    run.poll_failed = True
+                    self._store.note(lease.root_id, lease.lease_id, "broker-poll-error", error=redact.redact(str(exc), self._env))
+                continue
+            run.poll_failed = False
+            if status.state != "running":
+                _, released = self._end(lease, run, "completed" if status.state == "exited" and status.exit_code == 0 else "failed")
+                if released:
+                    done.append(released)
+        return done + self._hand_back_stalled()
+
+    def _holds(self, lease: Lease, run: _Run) -> bool:
+        """False, and the lease is dropped, when someone else holds a newer fencing token: this broker must not touch it."""
+        try:
+            self._store.assert_current(lease.lease_id, run.token)
+        except StaleFence:
+            del self._runs[lease.lease_id]
+            self._store.note(lease.root_id, lease.lease_id, "broker-fenced-out")
+            return False
+        return True
+
+    def _end(self, lease: Lease, run: _Run, final_state: str) -> tuple[Termination, Lease | None]:
+        """End the whole process tree. The slot is released only when the adapter confirms it, then the queue moves."""
+        try:
+            term = run.adapter.cancel(run.handle)
+        except Exception as exc:
+            term = Termination(False, f"cancel raised: {exc}")
+        if not term.confirmed:
+            if not run.unconfirmed:
+                run.unconfirmed = True
+                self._store.note(lease.root_id, lease.lease_id, "broker-termination-unconfirmed", detail=redact.redact(term.detail, self._env))
+            return term, None
+        self._store.release(lease.lease_id, run.token, final_state, termination_confirmed=True)
+        del self._runs[lease.lease_id]
+        self._start_reserved()
+        return term, self._store.get_lease(lease.lease_id)
+
+    def _owned(self, lease_id: int) -> _Run:
+        run = self._runs.get(lease_id)
+        if run is None:
+            raise NotOwned(lease_id)
+        return run
+
+    def cancel(self, lease_id: int) -> Termination:
+        run = self._owned(lease_id)
+        self._store.assert_current(lease_id, run.token)  # a fenced-out holder must not kill anything
+        return self._end(self._store.get_lease(lease_id), run, "cancelled")[0]
+
+    def transition(self, lease_id: int, new_state: str) -> Lease:
+        return self._store.transition(lease_id, self._owned(lease_id).token, new_state)
+
+    def _hand_back_stalled(self) -> list[Lease]:
+        """When every held slot waits on a dependency and children are queued, end the parent of the next queued child.
+        Its work request goes back to the scheduler and its slot goes to the child, so a root never deadlocks (section 5)."""
+        out: list[Lease] = []
+        for root in sorted({lease.root_id for lease in self._store.live_leases()}):
+            if not self._store.detect_stall(root):
+                continue
+            live = {lease.lease_id: lease for lease in self._store.live_leases(root)}
+            for parent_id in self._store.queued_parent_ids(root):
+                lease, run = live.get(parent_id), self._runs.get(parent_id)
+                if lease is None or run is None or lease.state != "waiting-on-dependency" or not self._holds(lease, run):
+                    continue
+                _, released = self._end(lease, run, "cancelled")
+                if released:
+                    self._store.note(root, lease.lease_id, "broker-handed-back", work_package=lease.work_package)
+                    out.append(released)
+                break
+        return out
