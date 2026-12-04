@@ -8,7 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from hivesos import argv, schema
+from hivesos import apiref, argv, schema
 
 ROOT = Path(__file__).resolve().parent.parent
 DIR = ROOT / "docs" / "api-references"
@@ -63,6 +63,18 @@ class ReferenceRecordTests(unittest.TestCase):
             self.assertRegex(doc["retrieval_timestamp"], r"^2026-12-\d\dT\d\d:\d\d:\d\dZ$", name)
             self.assertGreaterEqual(doc["retrieval_timestamp"], "2026-12-02T", name)
             self.assertIn("no live provider call", doc["limitations"].lower(), name)
+
+
+class ConventionTests(unittest.TestCase):
+    """The three free-text fields follow the JSON convention hivesos.apiref reads, so the verifier can check every record."""
+
+    def test_each_record_parses_to_the_verifier_convention(self) -> None:
+        for name, doc in REFS.items():
+            self.assertIsNotNone(apiref._names(doc["parameters"], True), name)
+            self.assertIsNotNone(apiref._names(doc["required_fields"], True), name)
+            call = apiref._call(doc["call_as_planned_and_as_made"])
+            self.assertIsNotNone(call, name)
+            self.assertIn(call["made"], (None, call["planned"]), name)  # the verifier rejects a made call that is not the planned one
 
 
 class BuilderTraceTests(unittest.TestCase):

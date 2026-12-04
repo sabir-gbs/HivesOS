@@ -16,10 +16,10 @@
   "retrieval_timestamp": "2026-12-02T19:42:02Z",
   "content_sha_256": "34e54b074e48b49c3c5e040d5524361e8e1a17446564e3e600f65b44a7f3a7f6",
   "documentation_or_api_version": "Microsoft Learn Win32 API documentation as retrieved",
-  "parameters": "hJob; JobObjectInformationClass; lpJobObjectInfo; cbJobObjectInfoLength; lpReturnLength (optional)",
-  "required_fields": "hJob; JobObjectInformationClass; lpJobObjectInfo; cbJobObjectInfoLength",
+  "parameters": "[\"hJob\", \"JobObjectInformationClass\", \"lpJobObjectInfo\", \"cbJobObjectInfoLength\", \"lpReturnLength\"]",
+  "required_fields": "[\"hJob\", \"JobObjectInformationClass\", \"lpJobObjectInfo\", \"cbJobObjectInfoLength\"]",
   "enums_and_constraints_read": "JobObjectBasicAccountingInformation (1): lpJobObjectInfo points to a JOBOBJECT_BASIC_ACCOUNTING_INFORMATION structure. The job handle must have the JOB_OBJECT_QUERY access right. The structure's ActiveProcesses member is the total number of processes currently associated with the job. A nonzero return value means success.",
-  "call_as_planned_and_as_made": "Planned: class 1, a buffer of the structure's size, no return length, and ActiveProcesses greater than 0 meaning the tree is alive. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.",
+  "call_as_planned_and_as_made": "{\"planned\": \"Planned: class 1, a buffer of the structure's size, no return length, and ActiveProcesses greater than 0 meaning the tree is alive. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.\", \"made\": \"Planned: class 1, a buffer of the structure's size, no return length, and ActiveProcesses greater than 0 meaning the tree is alive. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.\"}",
   "verdict": "matches",
   "limitations": "No live provider call was made and no quota was spent: only public documentation pages were read. The content hash covers the page bytes at the retrieval time, and pages change, so a later fetch may hash differently. The structure layout is read from the JOBOBJECT_BASIC_ACCOUNTING_INFORMATION page (retrieved 2026-12-02): TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime and ThisPeriodTotalKernelTime as large integers, then TotalPageFaultCount, TotalProcesses, ActiveProcesses and TotalTerminatedProcesses as DWORDs.",
   "created_at": "2026-12-02T22:00:00Z"

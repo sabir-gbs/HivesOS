@@ -23,7 +23,7 @@ Known limits (shortcuts), each with its upgrade path:
 - The embedded-instruction patterns are a short list. A page can phrase an instruction another way. The rule that matters, that page text never acts, holds
   because this module only reads it.
 - The official host list is the caller's. The URL may carry a query string; a check that a lookup discloses nothing private (item 6) is the caller's.
-- The 36 records already in `docs/api-references/` describe their parameters in prose. They need the JSON form before this module can verify them.
+- The 36 records in `docs/api-references/` use this JSON form, so this module can verify them. A record that names a call made keeps `made` equal to `planned`.
 - The fetcher is injected. A real one belongs to the adapters and the web tools; a fixture serves a local stand-in for an official site.
 """
 from __future__ import annotations

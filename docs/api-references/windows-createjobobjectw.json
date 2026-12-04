@@ -16,10 +16,10 @@
   "retrieval_timestamp": "2026-12-02T19:42:27Z",
   "content_sha_256": "c9e7fc550d67b00a8b4b1cc5523f3391f63cd3f9ce33eb713e00d9c70083d3c7",
   "documentation_or_api_version": "Microsoft Learn Win32 API documentation as retrieved",
-  "parameters": "lpJobAttributes (optional); lpName (optional)",
-  "required_fields": "none",
+  "parameters": "[\"lpJobAttributes\", \"lpName\"]",
+  "required_fields": "[]",
   "enums_and_constraints_read": "If lpName is NULL, the job is created without a name. On success the return value is a handle to the job object with the JOB_OBJECT_ALL_ACCESS access right; on failure it is NULL and GetLastError gives the cause.",
-  "call_as_planned_and_as_made": "Planned: CreateJobObjectW(NULL, NULL), an unnamed job with default security. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.",
+  "call_as_planned_and_as_made": "{\"planned\": \"Planned: CreateJobObjectW(NULL, NULL), an unnamed job with default security. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.\", \"made\": \"Planned: CreateJobObjectW(NULL, NULL), an unnamed job with default security. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.\"}",
   "verdict": "matches",
   "limitations": "No live provider call was made and no quota was spent: only public documentation pages were read. The content hash covers the page bytes at the retrieval time, and pages change, so a later fetch may hash differently. An unnamed job cannot be reopened by another process, which is the documented limit of the first version.",
   "created_at": "2026-12-02T22:00:00Z"

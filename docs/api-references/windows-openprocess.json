@@ -16,10 +16,10 @@
   "retrieval_timestamp": "2026-12-02T19:51:42Z",
   "content_sha_256": "f4117afc5fedc8e3f732d946a2db2db7d1e39ddcd4353fc5918213cc6d6d6502",
   "documentation_or_api_version": "Microsoft Learn Win32 API documentation as retrieved",
-  "parameters": "dwDesiredAccess; bInheritHandle; dwProcessId",
-  "required_fields": "dwDesiredAccess; bInheritHandle; dwProcessId",
+  "parameters": "[\"dwDesiredAccess\", \"bInheritHandle\", \"dwProcessId\"]",
+  "required_fields": "[\"dwDesiredAccess\", \"bInheritHandle\", \"dwProcessId\"]",
   "enums_and_constraints_read": "On success the return value is an open handle to the process; on failure it is NULL. If bInheritHandle is TRUE, processes created by this process inherit the handle. Access rights used by the adapter, from the process access rights page: PROCESS_TERMINATE (0x0001), PROCESS_SET_QUOTA (0x0100), PROCESS_QUERY_LIMITED_INFORMATION (0x1000).",
-  "call_as_planned_and_as_made": "Planned: bInheritHandle FALSE, and the least rights each use needs: PROCESS_SET_QUOTA and PROCESS_TERMINATE to place a process in a job, PROCESS_QUERY_LIMITED_INFORMATION to read an exit code. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.",
+  "call_as_planned_and_as_made": "{\"planned\": \"Planned: bInheritHandle FALSE, and the least rights each use needs: PROCESS_SET_QUOTA and PROCESS_TERMINATE to place a process in a job, PROCESS_QUERY_LIMITED_INFORMATION to read an exit code. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.\", \"made\": \"Planned: bInheritHandle FALSE, and the least rights each use needs: PROCESS_SET_QUOTA and PROCESS_TERMINATE to place a process in a job, PROCESS_QUERY_LIMITED_INFORMATION to read an exit code. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.\"}",
   "verdict": "matches",
   "limitations": "No live provider call was made and no quota was spent: only public documentation pages were read. The content hash covers the page bytes at the retrieval time, and pages change, so a later fetch may hash differently. The values of the three rights are from the process access rights page (retrieved 2026-12-02), not from this page.",
   "created_at": "2026-12-02T22:00:00Z"

@@ -16,10 +16,10 @@
   "retrieval_timestamp": "2026-12-02T19:42:03Z",
   "content_sha_256": "fa684117601d3af4d0e5d2a9c1451c47ea35296beeda09eb885ba115101dba6b",
   "documentation_or_api_version": "Python 3.15.2 standard library documentation as retrieved",
-  "parameters": "path; flags; mode; fd",
-  "required_fields": "path; flags",
+  "parameters": "[\"path\", \"flags\", \"mode\", \"fd\"]",
+  "required_fields": "[\"path\", \"flags\"]",
   "enums_and_constraints_read": "os.open returns the file descriptor of the newly opened file; when computing mode the current umask is first masked out; the new descriptor is non-inheritable; on Windows O_BINARY must be added to open a file in binary mode. os.fchmod changes the mode of the file given by fd, equivalent to os.chmod(fd, mode).",
-  "call_as_planned_and_as_made": "Planned: O_WRONLY, O_CREAT and O_TRUNC with mode 0o600 for a log, O_RDONLY for input, O_BINARY where it exists, and an fchmod to 0o600 on POSIX so a log that already existed is made private too. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.",
+  "call_as_planned_and_as_made": "{\"planned\": \"Planned: O_WRONLY, O_CREAT and O_TRUNC with mode 0o600 for a log, O_RDONLY for input, O_BINARY where it exists, and an fchmod to 0o600 on POSIX so a log that already existed is made private too. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.\", \"made\": \"Planned: O_WRONLY, O_CREAT and O_TRUNC with mode 0o600 for a log, O_RDONLY for input, O_BINARY where it exists, and an fchmod to 0o600 on POSIX so a log that already existed is made private too. Made by hivesos/proctree.py and exercised by tests/test_proctree.py against stub processes, never against a provider CLI.\"}",
   "verdict": "matches",
   "limitations": "No live provider call was made and no quota was spent: only public documentation pages were read. The content hash covers the page bytes at the retrieval time, and pages change, so a later fetch may hash differently. os.fchmod is documented as limited on Windows, so the adapter does not call it there and relies on the account's file permissions.",
   "created_at": "2026-12-02T22:00:00Z"
