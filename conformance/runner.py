@@ -76,9 +76,9 @@ def _play(fixture: Fixture, impl: Impl, timeout: float) -> Run:
     worker = threading.Thread(target=play, daemon=True)
     worker.start()
     worker.join(timeout)
-    if worker.is_alive():  # what it recorded so far is still changing and proves nothing
+    if worker.is_alive():  # its passed checks are still changing and prove nothing, but a check that already failed has completed
         late = Run()
-        late.failures.append(f"timeout: still running after {timeout} s")
+        late.failures = [*run.failures, f"timeout: still running after {timeout} s"]
         late.timed_out = True
         return late
     if escaped:
@@ -89,7 +89,7 @@ def _play(fixture: Fixture, impl: Impl, timeout: float) -> Run:
 def execute(fixture: Fixture, timeout: float = TIMEOUT) -> Result:
     real = _play(fixture, fixture.impl, timeout)
     if real.timed_out:
-        return Result(fixture.eval_id, "NOT_RUN", 0, (),
+        return Result(fixture.eval_id, "FAIL" if len(real.failures) > 1 else "NOT_RUN", 0, (),  # more than the timeout itself: a check failed first
                       tuple(f"real: {message}" for message in real.failures))
     problems = [f"real: {failure}" for failure in real.failures]
     if not real.checks:

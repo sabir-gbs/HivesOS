@@ -105,6 +105,7 @@ cd HivesOS
 python3 -m unittest discover -s tests -t .   # run the tests
 python3 -m examples.lease_demo               # watch the lease store enforce a cap
 python3 -m conformance                       # run the runtime evals on fakes, one line each
+python3 -B -m conformance --require-all --json generated/conformance-report.json   # also write the sealed JSON report
 python3 -m hivesos.specgen --check           # confirm generated files match the spec
 ```
 
