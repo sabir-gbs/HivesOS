@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HivesOS Invocation record",
+  "x-spec-record": "Invocation",
+  "x-spec-fields": [
+    "logical role",
+    "invocation ID",
+    "parent",
+    "lease",
+    "provider/model/effort",
+    "environment fingerprint",
+    "session/process handle",
+    "status",
+    "start/end",
+    "evidence/usage references"
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "root_id",
+    "round",
+    "snapshot_sha256",
+    "created_at",
+    "producer_invocation",
+    "actual_model",
+    "actual_effort",
+    "references",
+    "logical_role",
+    "invocation_id",
+    "parent",
+    "lease",
+    "provider_model_effort",
+    "environment_fingerprint",
+    "session_process_handle",
+    "status",
+    "start_end",
+    "evidence_usage_references"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "record_type": {
+      "const": "invocation"
+    },
+    "root_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "round": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 3
+    },
+    "snapshot_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "producer_invocation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "actual_model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "actual_effort": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "logical_role": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "invocation_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "parent": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "lease": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "provider_model_effort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "model",
+        "effort"
+      ],
+      "properties": {
+        "provider": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "model": {
+          "$ref": "common.schema.json#/$defs/text"
+        },
+        "effort": {
+          "$ref": "common.schema.json#/$defs/text"
+        }
+      }
+    },
+    "environment_fingerprint": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "session_process_handle": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "status": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "start_end": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "$ref": "common.schema.json#/$defs/timestamp"
+        },
+        "end": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        }
+      }
+    },
+    "evidence_usage_references": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    }
+  }
+}

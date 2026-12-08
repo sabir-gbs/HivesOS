@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HivesOS Task record",
+  "x-spec-record": "Task",
+  "x-spec-fields": [
+    "user objective",
+    "authorized scope",
+    "requirements IDs",
+    "workflow",
+    "root deadline",
+    "resource budget",
+    "provider restrictions",
+    "rubric ID",
+    "baseline snapshot"
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "root_id",
+    "round",
+    "snapshot_sha256",
+    "created_at",
+    "producer_invocation",
+    "actual_model",
+    "actual_effort",
+    "references",
+    "user_objective",
+    "authorized_scope",
+    "requirements_ids",
+    "workflow",
+    "root_deadline",
+    "resource_budget",
+    "provider_restrictions",
+    "rubric_id",
+    "baseline_snapshot"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "record_type": {
+      "const": "task"
+    },
+    "root_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "round": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 3
+    },
+    "snapshot_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "producer_invocation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "actual_model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "actual_effort": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "user_objective": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "authorized_scope": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "requirements_ids": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/id"
+      }
+    },
+    "workflow": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "root_deadline": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "resource_budget": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "provider_restrictions": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "rubric_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "baseline_snapshot": {
+      "$ref": "common.schema.json#/$defs/text"
+    }
+  }
+}

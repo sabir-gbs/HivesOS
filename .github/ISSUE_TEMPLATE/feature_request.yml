@@ -1,0 +1,33 @@
+name: Feature or spec change
+description: Propose a capability, a role change or a change to HIVESOS.md
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Specification (HIVESOS.md)
+        - Role registry or routing
+        - State store
+        - Broker or scheduler
+        - Provider adapter
+        - Audit loop or evals
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What can you not do today, and why does it matter?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: Include an acceptance eval that would prove it works.
+    validations:
+      required: true

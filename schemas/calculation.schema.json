@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HivesOS Calculation record",
+  "x-spec-record": "Calculation",
+  "x-spec-fields": [
+    "calculation ID",
+    "finding/eval/claim refs",
+    "input sources with paths or URLs",
+    "retrieval dates and SHA-256 digests",
+    "script path and SHA-256",
+    "interpreter path and version",
+    "library versions",
+    "command",
+    "exit code",
+    "raw output hash",
+    "assertions run and results",
+    "cross-check method and result",
+    "label (`verified`, `sourced`, `unknown`)",
+    "limitations"
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "root_id",
+    "round",
+    "snapshot_sha256",
+    "created_at",
+    "producer_invocation",
+    "actual_model",
+    "actual_effort",
+    "references",
+    "calculation_id",
+    "finding_eval_claim_refs",
+    "input_sources_with_paths_or_urls",
+    "retrieval_dates_and_sha_256_digests",
+    "script_path_and_sha_256",
+    "interpreter_path_and_version",
+    "library_versions",
+    "command",
+    "exit_code",
+    "raw_output_hash",
+    "assertions_run_and_results",
+    "cross_check_method_and_result",
+    "label",
+    "limitations"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "record_type": {
+      "const": "calculation"
+    },
+    "root_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "round": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 3
+    },
+    "snapshot_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "producer_invocation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "actual_model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "actual_effort": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "calculation_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "finding_eval_claim_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/id"
+      }
+    },
+    "input_sources_with_paths_or_urls": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "retrieval_dates_and_sha_256_digests": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "script_path_and_sha_256": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "interpreter_path_and_version": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "library_versions": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "command": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "exit_code": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "raw_output_hash": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "assertions_run_and_results": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "cross_check_method_and_result": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "label": {
+      "enum": [
+        "verified",
+        "sourced",
+        "unknown"
+      ]
+    },
+    "limitations": {
+      "$ref": "common.schema.json#/$defs/text"
+    }
+  }
+}

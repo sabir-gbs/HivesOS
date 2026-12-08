@@ -1,0 +1,230 @@
+{
+ "version": 1,
+ "triggers": [
+  {
+   "id": "lease-state-store",
+   "category": "lease and state store",
+   "paths": [
+    "hivesos/store.py",
+    "hivesos/supervisor.py",
+    "hivesos/session.py"
+   ],
+   "content": [
+    {
+     "pattern": "fencing|lease_events|\\bholds_slot\\b|\\bBEGIN IMMEDIATE\\b|PRAGMA (journal_mode|foreign_keys)",
+     "in": [
+      "**/*.py",
+      "**/*.sh",
+      "**/*.ps1",
+      "**/*.bat",
+      "**/*.cmd",
+      "**/*.yml",
+      "**/*.yaml",
+      "**/*.toml",
+      "**/*.json"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "broker-adapters",
+   "category": "broker and adapters",
+   "paths": [
+    "hivesos/broker.py",
+    "hivesos/adapters/**",
+    "hivesos/**/adapter*.py"
+   ],
+   "content": []
+  },
+  {
+   "id": "process-launch",
+   "category": "process launch",
+   "paths": [
+    "hivesos/proctree.py",
+    "hivesos/argv.py"
+   ],
+   "content": [
+    {
+     "pattern": "shell\\s*=\\s*True|\\bos\\.system\\b|\\bos\\.exec[lv]p?e?\\b|\\bos\\.spawn|\\bPopen\\b|\\bsubprocess\\b|\\bcreate_subprocess_shell\\b",
+     "in": [
+      "**/*.py",
+      "**/*.sh",
+      "**/*.ps1",
+      "**/*.bat",
+      "**/*.cmd",
+      "**/*.yml",
+      "**/*.yaml",
+      "**/*.toml",
+      "**/*.json"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "credentials-secrets",
+   "category": "credential and secret handling",
+   "paths": [
+    "hivesos/auth.py",
+    "hivesos/redact.py",
+    "hivesos/argv.py"
+   ],
+   "content": [
+    {
+     "pattern": "API_KEY|AUTH_TOKEN|ANTHROPIC_|OPENAI_|CODEX_API|apiKeyHelper|BEGIN [A-Z ]*PRIVATE KEY|\\bpassword\\b|\\bcredential",
+     "in": [
+      "**/*.py",
+      "**/*.sh",
+      "**/*.ps1",
+      "**/*.bat",
+      "**/*.cmd",
+      "**/*.yml",
+      "**/*.yaml",
+      "**/*.toml",
+      "**/*.json"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sandbox-isolation",
+   "category": "sandbox and isolation",
+   "paths": [
+    "hivesos/isolation.py",
+    "hivesos/workspace.py",
+    "hivesos/evidence.py",
+    "hivesos/computeruse.py"
+   ],
+   "content": [
+    {
+     "pattern": "danger-full-access|bypassPermissions|dangerously|--yolo|workspace-write|read-only|\\bsandbox\\b",
+     "in": [
+      "**/*.py",
+      "**/*.sh",
+      "**/*.ps1",
+      "**/*.bat",
+      "**/*.cmd",
+      "**/*.yml",
+      "**/*.yaml",
+      "**/*.toml",
+      "**/*.json"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "billing-quota",
+   "category": "billing and quota policy",
+   "paths": [
+    "hivesos/capacity.py",
+    "hivesos/backoff.py",
+    "hivesos/budget.py",
+    "policies/timeouts.json"
+   ],
+   "content": [
+    {
+     "pattern": "overage|extra usage|auto-?top-?up|paid fallback|unknown_quota_cap|audit_headroom",
+     "in": [
+      "**/*.py",
+      "**/*.sh",
+      "**/*.ps1",
+      "**/*.bat",
+      "**/*.cmd",
+      "**/*.yml",
+      "**/*.yaml",
+      "**/*.toml",
+      "**/*.json"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "hooks-install",
+   "category": "hooks and install scripts",
+   "paths": [
+    ".claude/**",
+    "**/hooks/**",
+    "**/install*",
+    "**/setup.py",
+    "**/pyproject.toml",
+    "skills/**"
+   ],
+   "content": [
+    {
+     "pattern": "\\bSessionStart\\b|\\bPreToolUse\\b|\\bPostToolUse\\b|\\bpost-?install\\b|\\bpre-?commit\\b",
+     "in": [
+      "**/*.py",
+      "**/*.sh",
+      "**/*.ps1",
+      "**/*.bat",
+      "**/*.cmd",
+      "**/*.yml",
+      "**/*.yaml",
+      "**/*.toml",
+      "**/*.json"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ci-release",
+   "category": "CI workflows and release automation",
+   "paths": [
+    ".github/**",
+    "**/release*",
+    "**/publish*"
+   ],
+   "content": []
+  },
+  {
+   "id": "network-access",
+   "category": "network access",
+   "paths": [],
+   "content": [
+    {
+     "pattern": "\\burllib\\b|\\bhttp\\.client\\b|\\bsocket\\b|\\brequests\\b|\\bhttpx\\b|\\baiohttp\\b|network_access|curl |wget ",
+     "in": [
+      "**/*.py",
+      "**/*.sh",
+      "**/*.ps1",
+      "**/*.bat",
+      "**/*.cmd",
+      "**/*.yml",
+      "**/*.yaml",
+      "**/*.toml",
+      "**/*.json"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "file-permissions",
+   "category": "file permission changes",
+   "paths": [],
+   "content": [
+    {
+     "pattern": "\\bchmod\\b|\\bchown\\b|\\bumask\\b|\\bstat\\.S_I|\\bicacls\\b|\\bSetFileAttributes\\b",
+     "in": [
+      "**/*.py",
+      "**/*.sh",
+      "**/*.ps1",
+      "**/*.bat",
+      "**/*.cmd",
+      "**/*.yml",
+      "**/*.yaml",
+      "**/*.toml",
+      "**/*.json"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "trigger-policy",
+   "category": "the trigger policy itself",
+   "paths": [
+    "policies/security-triggers.json",
+    "hivesos/security.py"
+   ],
+   "content": []
+  }
+ ]
+}

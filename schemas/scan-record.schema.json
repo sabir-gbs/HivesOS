@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HivesOS Scan record record",
+  "x-spec-record": "Scan record",
+  "x-spec-fields": [
+    "scan ID",
+    "work package ID",
+    "base snapshot",
+    "files read (path and SHA-256 at the base snapshot)",
+    "searches run (pattern, scope, result count, result SHA-256)",
+    "reach list (each path with its reason)",
+    "the minimal change statement",
+    "amendments (reason and timestamp)",
+    "verifier comparison result (`within`, `outside`, `unchanged-unexplained`)"
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "root_id",
+    "round",
+    "snapshot_sha256",
+    "created_at",
+    "producer_invocation",
+    "actual_model",
+    "actual_effort",
+    "references",
+    "scan_id",
+    "work_package_id",
+    "base_snapshot",
+    "files_read",
+    "searches_run",
+    "reach_list",
+    "minimal_change_statement",
+    "amendments",
+    "verifier_comparison_result"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "record_type": {
+      "const": "scan-record"
+    },
+    "root_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "round": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 3
+    },
+    "snapshot_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "producer_invocation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "actual_model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "actual_effort": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "scan_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "work_package_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "base_snapshot": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "files_read": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "sha256": {
+            "$ref": "common.schema.json#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "searches_run": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pattern",
+          "scope",
+          "result_count",
+          "result_sha256"
+        ],
+        "properties": {
+          "pattern": {
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "scope": {
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "result_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "result_sha256": {
+            "$ref": "common.schema.json#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "reach_list": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "reason": {
+            "$ref": "common.schema.json#/$defs/text"
+          }
+        }
+      }
+    },
+    "minimal_change_statement": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "amendments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "timestamp"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "common.schema.json#/$defs/text"
+          },
+          "timestamp": {
+            "$ref": "common.schema.json#/$defs/timestamp"
+          }
+        }
+      }
+    },
+    "verifier_comparison_result": {
+      "enum": [
+        "within",
+        "outside",
+        "unchanged-unexplained"
+      ]
+    }
+  }
+}

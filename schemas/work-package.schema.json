@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HivesOS Work package record",
+  "x-spec-record": "Work package",
+  "x-spec-fields": [
+    "package ID",
+    "approved finding IDs",
+    "locked eval hashes",
+    "worker role",
+    "dependencies",
+    "snapshot/base",
+    "allowed paths/tools",
+    "scan record ID",
+    "output expectations",
+    "resource/time limits",
+    "acceptance gate"
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "root_id",
+    "round",
+    "snapshot_sha256",
+    "created_at",
+    "producer_invocation",
+    "actual_model",
+    "actual_effort",
+    "references",
+    "package_id",
+    "approved_finding_ids",
+    "locked_eval_hashes",
+    "worker_role",
+    "dependencies",
+    "snapshot_base",
+    "allowed_paths_tools",
+    "scan_record_id",
+    "output_expectations",
+    "resource_time_limits",
+    "acceptance_gate"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/schema_version"
+    },
+    "record_type": {
+      "const": "work-package"
+    },
+    "root_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "round": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 3
+    },
+    "snapshot_sha256": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "producer_invocation": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "actual_model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "actual_effort": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "package_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "approved_finding_ids": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/id"
+      }
+    },
+    "locked_eval_hashes": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/sha256"
+      }
+    },
+    "worker_role": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/text"
+      }
+    },
+    "snapshot_base": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "allowed_paths_tools": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "scan_record_id": {
+      "$ref": "common.schema.json#/$defs/id"
+    },
+    "output_expectations": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "resource_time_limits": {
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "acceptance_gate": {
+      "$ref": "common.schema.json#/$defs/text"
+    }
+  }
+}
