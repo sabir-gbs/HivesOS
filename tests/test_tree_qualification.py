@@ -66,11 +66,14 @@ if sys.argv[2] == "stay":
     time.sleep(120)
 """
 BREAKAWAY_CHILD = "import json, os, subprocess, sys, time" + RECORD + """
+subprocess.run([sys.executable, "-c", "pass"], check=True)  # an ordinary child starts, so a refusal below is about breaking away
 try:
     kid = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB)
     record([kid.pid])
-except OSError:
-    record([])
+except OSError as e:
+    if e.winerror != 5:  # ERROR_ACCESS_DENIED: the job does not allow breaking away
+        raise
+    record([os.getpid()])
 time.sleep(120)
 """
 
@@ -210,6 +213,12 @@ class AdapterQualificationTests(Base):
         self.assertTrue(ended.confirmed, ended.detail)
         self.assertTrue(gone(child, 5), "the slot was freed while the shell child still ran")
         self.assertEqual(self.store.held_count("r"), 0)
+
+    def test_a_start_that_cannot_be_confirmed_keeps_the_lease_and_its_slot(self) -> None:
+        with mock.patch.object(proctree, "start", side_effect=proctree.StartUnconfirmed("no report")):
+            out = self.broker.launch(request("scenario: hang", role="backend-worker"))
+        self.assertNotEqual(out.status, "started")
+        self.assertEqual(self.store.held_count("r"), 1, "the slot was freed under a client that may be running")
 
     @fails_on_macos
     def test_a_lost_proof_of_containment_keeps_the_lease_and_its_slot(self) -> None:

@@ -6,9 +6,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### After release candidate 1.0.0-rc.1 (on a branch, not accepted)
 
-- Process-tree control, audit finding M-12. On Linux each tree runs under its own supervisor, a child subreaper, so a descendant that starts its own session or is orphaned stays in the tree, and only the supervisor's report of an empty tree confirms an end. On Windows the client is created suspended, placed in its job and then resumed, so its first child is born inside. On macOS nothing changed: a descendant that leaves the process group is not contained, and no documented standard-library primitive was found that could contain it.
+- Process-tree control, audit finding M-12. On Linux each tree runs under its own supervisor, a child subreaper, so a descendant that starts its own session or is orphaned stays in the tree, and only the supervisor's report of an empty tree, followed by its clean exit, confirms an end. On Windows the client is created suspended, placed in its job and then resumed, so its first child is born inside. On macOS nothing changed: a descendant that leaves the process group is not contained, and no documented standard-library primitive was found that could contain it.
 - `tests/test_tree_qualification.py` is the qualification eval for each platform. It passed on Linux. On macOS its five POSIX cases fail and are marked as expected failures. The Windows cases and the Windows change have not run.
-- `TREE_CONTROL_QUALIFIED` is still empty, so every client launch is still refused. 17 ApiReference records cover the new calls.
+- Two independent reviews of the first version both failed it. Fixed since: a start that nobody confirmed was reported as a refusal and freed the slot; a process of a tree could forge its end report; the list of children to kill trusted `/proc`; an ignored `SIGCHLD` lost the exit status and a reused pid could replace it; the Windows resume checked neither the thread's owner nor that the thread ran; the auth runner kept output after an unconfirmed end. The fixes have not been reviewed, and the last of them has not run on Linux.
+- `TREE_CONTROL_QUALIFIED` is still empty, so every client launch is still refused. 20 ApiReference records cover the new calls.
 
 ### Release candidate 1.0.0-rc.1
 

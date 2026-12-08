@@ -113,7 +113,8 @@ def run_cli(args: Sequence[str], env: Mapping[str, str], timeout: float = TIMEOU
                     return None, "", ""
                 time.sleep(0.05)
             code = tree.poll()
-            tree.terminate(grace=1.0, confirm_within=5.0)  # a child the command left behind
+            if not tree.terminate(grace=1.0, confirm_within=5.0).confirmed:  # a child the command left behind
+                return None, "", ""
         finally:
             tree.close()
         return code, _text(out), _text(err)

@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from hivesos import argv, auth, proctree
-from hivesos.proctree import ProcError
+from hivesos.proctree import ProcError, Termination
 
 EMAIL = "someone@example.test"
 SECRET = "dummy-credential-0123456789"
@@ -631,6 +631,14 @@ class RunnerTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HIVES_PARENT_ONLY": "leak"}):
             rc, out, _ = self.py("import os; print(os.environ.get('HIVES_PASSED'), os.environ.get('HIVES_PARENT_ONLY'))", env)
         self.assertEqual((rc, out.strip()), (0, "yes None"))
+
+    def test_a_run_whose_end_cannot_be_confirmed_reads_as_no_result(self) -> None:
+        for confirmed, want in ((False, (None, "", "")), (True, (0, "", ""))):
+            tree = mock.Mock()
+            tree.poll.return_value = 0
+            tree.terminate.return_value = Termination(confirmed, "stand-in")
+            with mock.patch.object(auth, "start", return_value=tree), mock.patch.object(auth, "_text", return_value=""):
+                self.assertEqual(auth.run_cli(["x"], {}, 5.0), want)
 
     def test_a_run_that_outlasts_its_limit_is_ended_and_reads_as_no_result(self) -> None:
         started = time.monotonic()

@@ -13,7 +13,7 @@ Date: 2026-12-08. Audit finding M-12, on top of the 1.0.0-rc.1 candidate `5eda60
 
 ## Working approach
 
-- Linux: one supervisor per tree, a child subreaper. Orphans come back to it, so `waitpid` failing with `ECHILD` is the kernel saying nothing is left. It says so over a private pipe and only that report confirms an end. It kills only its direct children, whose pids cannot be reused before it collects them, layer by layer.
+- Linux: one supervisor per tree, a child subreaper. Orphans come back to it, so `waitpid` failing with `ECHILD` is the kernel saying nothing is left. It says so over a pipe and then exits, and only the report together with the clean exit confirms an end. It kills only its direct children, as the kernel itself names them (`waitid` with `WNOWAIT`), whose pids cannot be reused before it collects them, layer by layer.
 - Windows: create suspended, assign to the job, resume. `Popen` keeps no thread handle, so the thread is found in a toolhelp snapshot. Our job allows no breakaway, which holds even when an inner job does.
 - macOS: nothing was changed. The SDK headers show `NOTE_TRACK` unsupported since 10.5 and no subreaper, and launchd kills only a job's process group. Partial containment was not built, because it could not qualify the platform.
 - The eval came first. On Windows it holds the assignment back for two seconds, so the window is certainly open and no luck is involved.
@@ -24,11 +24,28 @@ Date: 2026-12-08. Audit finding M-12, on top of the 1.0.0-rc.1 candidate `5eda60
 - It killed the client's group after losing the supervisor, which is the id reuse hazard of finding M-07.
 - It waited with `select.select`, which raises for a descriptor above 1023 and would have orphaned a client that had already started. `select.poll` has no such limit.
 
+## What the two independent reviews caught
+
+Both reviewers, from two providers, failed the first version. All of it passed its own tests and a mutation check.
+
+- A start that timed out raised the same error as a program that could not be started. The launcher killed only the supervisor, the broker read a refusal and freed the slot, and the client ran on. A missing answer is not a "no".
+- The report pipe was called private. A process of the tree can open its supervisor's descriptor through `/proc` and write the end report itself. Reproduced on Fedora. The clean exit of the supervisor now has to agree.
+- Children to kill were read from `/proc`, which can belong to another pid namespace.
+- An ignored `SIGCHLD` is inherited and drops exit statuses. A later child with the client's pid replaced its exit code.
+- Windows: a resume that left the thread suspended counted as a start, and the thread id was not checked against the opened handle.
+- The auth runner returned output after an end it could not confirm.
+- Not taken: starting the supervisor with an empty environment. An interpreter that needs a loader path could then not start. The limit is written in the module instead.
+
+## A mutant of a kill path is a live weapon
+
+The mutation check ran on a shared Linux machine with no sandbox. One mutant removed the `waitid` ownership check, so the supervisor under test signalled every process of that user. The user's service manager died and the desktop session went with it. A test suite that exercises kills is only as safe as the code it runs, and a mutant is deliberately unsafe code. Run mutants of signalling code only inside a PID namespace or a container, and confirm from inside it that an outside pid cannot be signalled before the first mutant.
+
 ## Proof
 
 - Before the change, 5 of the eval's 8 cases failed on macOS and on Fedora: surviving processes, a freed slot, and a confirmed end after the proof was lost. The 3 Windows cases were skipped on both.
 - Linux (Fedora, Python 3.13 and 3.14): `python -m unittest discover -s tests -t .` ran 1429 tests, OK, 10 skipped. `python -m conformance --require-all`: 27 FAKE_PASS, exit 0. `specgen --check`: exit 0. The eval with the process-tree tests passed 20 of 20 repeats and left no process behind.
 - Mutation check of the supervisor in a scratch copy with the bytecode cache off: 21 of 21 killed. One survivor on the way (an unbounded wait for a silent supervisor) led to a stronger test.
+- After the review fixes: 157 process, adapter and auth tests passed on Fedora, and the full suite ran 1441 tests on macOS (OK, 33 skipped, 5 expected failures). The mutation check of the fixes is incomplete: 9 mutants were killed before the tenth caused the incident above, and the rest are NOT_RUN. The last change (a refusal is believed only from a supervisor that then ends cleanly) has not run on Linux.
 - macOS (Python 3.15): 1429 tests, OK, 23 skipped, 5 expected failures, which are the eval's POSIX cases. Conformance 27 FAKE_PASS.
 - Windows: NOT_RUN. A run of the Windows branch against a fake `kernel32` showed the call order and the error paths only.
 
@@ -41,6 +58,8 @@ Date: 2026-12-08. Audit finding M-12, on top of the 1.0.0-rc.1 candidate `5eda60
 ## Reusable rules
 
 - Confirm an end only from something a process cannot leave: a subreaper's `ECHILD`, or a job's live count.
+- Treat a report as a claim until something the reporter's children cannot write agrees with it.
+- "It did not answer" and "it said it did nothing" are different results and need different errors.
 - Force a race open in the test instead of hoping to hit it.
 - Decide what the death of a new helper process means before writing it.
 

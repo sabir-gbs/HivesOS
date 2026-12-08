@@ -26,10 +26,11 @@ EXPECTED = {"claude-code-managed-settings", "claude-code-server-managed-cache", 
             "claude-code-credential-variables", "codex-login-status", "codex-auth-credentials", "codex-config-routing-keys",
             "claude-code-version-flag", "codex-version-flag", "git-rev-parse-show-toplevel", "git-status-porcelain", "git-global-options",
             "python-platform-info", "python-shutil-which",
-            "linux-prctl-child-subreaper", "linux-proc-pid-stat", "linux-proc-pid-environ", "linux-waitpid-echild", "python-os-waitpid-pipe",
+            "linux-prctl-child-subreaper", "linux-proc-pid-environ", "linux-waitpid-echild", "python-os-waitpid-pipe",
             "python-signal-signal", "python-select-poll", "python-subprocess-supervisor", "python-ctypes-cdll", "windows-process-creation-flags",
             "windows-createtoolhelp32snapshot", "windows-thread32first", "windows-thread32next", "windows-threadentry32", "windows-openthread",
-            "windows-resumethread", "windows-thread-access-rights"}
+            "windows-resumethread", "windows-thread-access-rights",
+            "python-os-waitid", "python-os-exit", "python-command-line-isolated", "windows-getprocessidofthread"}
 UNDOCUMENTED = {"codex-version-flag"}  # a read-only call whose only source is the installed client's help, recorded as unverified (RT-23)
 UUID = "123e4567-e89b-42d3-a456-426614174000"
 REFS = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(DIR.glob("*.json"))}
@@ -141,7 +142,7 @@ class ProcessControlTraceTests(unittest.TestCase):
         used = {a or b for a, b in used}
         self.assertEqual(used, {"CreateJobObjectW", "OpenProcess", "AssignProcessToJobObject", "TerminateJobObject",
                                 "QueryInformationJobObject", "GetExitCodeProcess", "CloseHandle", "CreateToolhelp32Snapshot", "Thread32First",
-                                "Thread32Next", "OpenThread", "ResumeThread"})
+                                "Thread32Next", "OpenThread", "GetProcessIdOfThread", "ResumeThread"})
         recorded = " ".join(REFS[n]["endpoint_or_method_or_flag"] for n in REFS if n.startswith("windows-"))
         for name in used:
             self.assertIn(f"{name}(", recorded, name)
@@ -149,7 +150,8 @@ class ProcessControlTraceTests(unittest.TestCase):
     def test_every_windows_constant_matches_the_documented_value(self) -> None:
         consts = dict(re.findall(r"^    (PROCESS_\w+|STILL_ACTIVE|CREATE_SUSPENDED|TH32CS_\w+|THREAD_\w+) = (\S+)$", PROCTREE, re.M))
         self.assertEqual(set(consts), {"PROCESS_TERMINATE", "PROCESS_SET_QUOTA", "PROCESS_QUERY_LIMITED_INFORMATION", "STILL_ACTIVE",
-                                       "CREATE_SUSPENDED", "TH32CS_SNAPTHREAD", "THREAD_SUSPEND_RESUME"})
+                                       "CREATE_SUSPENDED", "TH32CS_SNAPTHREAD", "THREAD_SUSPEND_RESUME",
+                                       "THREAD_QUERY_LIMITED_INFORMATION"})
         text = " ".join(blob(REFS[n]) for n in REFS if n.startswith("windows-"))
         for name, value in consts.items():
             self.assertIn(f"{name} ({value})", text, name)
@@ -167,7 +169,8 @@ class ProcessControlTraceTests(unittest.TestCase):
         recorded = " ".join(blob(REFS[n]) for n in REFS if n.startswith(("python-", "posix-", "linux-")))
         for call in ("os.killpg(", "os.kill(", "os.open(", "os.fchmod(", "subprocess.Popen(", "start_new_session", "SIGTERM", "SIGKILL", "setsid",
                      "os.pipe(", "os.read(", "os.write(", "os.set_blocking(", "os.waitpid(", "os.waitstatus_to_exitcode(", "signal.signal(",
-                     "select.poll(", "send_signal(", "pass_fds", "creationflags", "PR_SET_CHILD_SUBREAPER", "ctypes.CDLL(", "/proc/self/environ"):
+                     "select.poll(", "send_signal(", "pass_fds", "creationflags", "PR_SET_CHILD_SUBREAPER", "ctypes.CDLL(", "/proc/self/environ",
+                     "os.waitid(", "WNOWAIT", "os._exit(", '"-I", "-S"', "SIGCHLD", "SIG_DFL"):
             self.assertIn(call, PROCTREE, call)
             self.assertIn(call.replace("/proc/self/", "/proc/pid/") if call.startswith("/proc/") else call, recorded, call)
 

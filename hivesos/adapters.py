@@ -22,7 +22,8 @@ Known limits (shortcuts), each with its upgrade path:
   a named job (Windows) and a reattach that rebuilds the tree from the recorded group.
 - No platform is in TREE_CONTROL_QUALIFIED, so every launch is refused with `process-tree-control-unverified` (audit finding M-12).
   Codex starts its shell-tool children in their own session, and a Windows child could be born before its job was assigned. `proctree`
-  now contains the first on Linux (a supervisor that is a child subreaper) and closes the second on Windows (a suspended start). On macOS
+  now contains the first on Linux (a supervisor that is a child subreaper) and is written to close the second on Windows (a suspended
+  start, not yet run on Windows). On macOS
   a descendant in its own session is still not contained and cannot be with the standard library. A platform is added only once
   tests/test_tree_qualification.py has passed on it and the owner has approved it.
 - shortcut: no `resume` yet, so the broker treats both providers as unable to resume and every session is ephemeral. Upgrade: add the
@@ -42,7 +43,7 @@ from hivesos import argv as cli
 from hivesos import proctree
 from hivesos.broker import LaunchRefused, LaunchRequest, Presence, RunStatus
 from hivesos.computeruse import host_platform
-from hivesos.proctree import ProcError, Termination
+from hivesos.proctree import ProcError, StartUnconfirmed, Termination
 from hivesos.store import Lease
 
 CLAUDE = "claude-code"
@@ -137,6 +138,8 @@ class CliAdapter:
         try:
             tree = proctree.start(argv, env=self._child_env(), cwd=self._workdir(request) if self._workdir else None, stdin_path=str(folder / "stdin"),
                                   stdout_path=str(folder / "stdout"), stderr_path=str(folder / "stderr"))
+        except StartUnconfirmed:  # a client may be running: no refusal, so the broker holds the slot, and the folder is its evidence
+            raise
         except ProcError as exc:
             shutil.rmtree(folder, ignore_errors=True)
             raise LaunchRefused(f"the client did not start: {exc}") from exc
