@@ -13,7 +13,8 @@ from hivesos import apiref, argv, schema
 ROOT = Path(__file__).resolve().parent.parent
 DIR = ROOT / "docs" / "api-references"
 OFFICIAL_HOSTS = {"code.claude.com", "learn.chatgpt.com", "developers.openai.com", "docs.python.org", "learn.microsoft.com",
-                  "pubs.opengroup.org", "git-scm.com", "platform.claude.com"}
+                  "pubs.opengroup.org", "git-scm.com", "platform.claude.com",
+                  "man7.org"}  # the HTML manual that kernel.org/doc/man-pages points to
 EXPECTED = {"claude-code-managed-settings", "claude-code-server-managed-cache", "anthropic-config-directory", "codex-managed-configuration",
             "codex-system-config", "claude-code-headless-call", "claude-code-environment-variables", "claude-code-subagent-frontmatter",
             "codex-exec-call", "codex-api-key-variables", "codex-app-server-model-list",
@@ -24,7 +25,11 @@ EXPECTED = {"claude-code-managed-settings", "claude-code-server-managed-cache", 
             "claude-code-auth-status", "claude-code-authentication", "claude-code-api-key-helper", "claude-code-settings-files",
             "claude-code-credential-variables", "codex-login-status", "codex-auth-credentials", "codex-config-routing-keys",
             "claude-code-version-flag", "codex-version-flag", "git-rev-parse-show-toplevel", "git-status-porcelain", "git-global-options",
-            "python-platform-info", "python-shutil-which"}
+            "python-platform-info", "python-shutil-which",
+            "linux-prctl-child-subreaper", "linux-proc-pid-stat", "linux-proc-pid-environ", "linux-waitpid-echild", "python-os-waitpid-pipe",
+            "python-signal-signal", "python-select-poll", "python-subprocess-supervisor", "python-ctypes-cdll", "windows-process-creation-flags",
+            "windows-createtoolhelp32snapshot", "windows-thread32first", "windows-thread32next", "windows-threadentry32", "windows-openthread",
+            "windows-resumethread", "windows-thread-access-rights"}
 UNDOCUMENTED = {"codex-version-flag"}  # a read-only call whose only source is the installed client's help, recorded as unverified (RT-23)
 UUID = "123e4567-e89b-42d3-a456-426614174000"
 REFS = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(DIR.glob("*.json"))}
@@ -135,14 +140,16 @@ class ProcessControlTraceTests(unittest.TestCase):
         used = set(re.findall(r"_k32\.(\w+)\.argtypes|_k32\.(\w+)\(", PROCTREE))
         used = {a or b for a, b in used}
         self.assertEqual(used, {"CreateJobObjectW", "OpenProcess", "AssignProcessToJobObject", "TerminateJobObject",
-                                "QueryInformationJobObject", "GetExitCodeProcess", "CloseHandle"})
+                                "QueryInformationJobObject", "GetExitCodeProcess", "CloseHandle", "CreateToolhelp32Snapshot", "Thread32First",
+                                "Thread32Next", "OpenThread", "ResumeThread"})
         recorded = " ".join(REFS[n]["endpoint_or_method_or_flag"] for n in REFS if n.startswith("windows-"))
         for name in used:
             self.assertIn(f"{name}(", recorded, name)
 
     def test_every_windows_constant_matches_the_documented_value(self) -> None:
-        consts = dict(re.findall(r"^    (PROCESS_\w+|STILL_ACTIVE) = (\S+)$", PROCTREE, re.M))
-        self.assertEqual(set(consts), {"PROCESS_TERMINATE", "PROCESS_SET_QUOTA", "PROCESS_QUERY_LIMITED_INFORMATION", "STILL_ACTIVE"})
+        consts = dict(re.findall(r"^    (PROCESS_\w+|STILL_ACTIVE|CREATE_SUSPENDED|TH32CS_\w+|THREAD_\w+) = (\S+)$", PROCTREE, re.M))
+        self.assertEqual(set(consts), {"PROCESS_TERMINATE", "PROCESS_SET_QUOTA", "PROCESS_QUERY_LIMITED_INFORMATION", "STILL_ACTIVE",
+                                       "CREATE_SUSPENDED", "TH32CS_SNAPTHREAD", "THREAD_SUSPEND_RESUME"})
         text = " ".join(blob(REFS[n]) for n in REFS if n.startswith("windows-"))
         for name, value in consts.items():
             self.assertIn(f"{name} ({value})", text, name)
@@ -157,10 +164,21 @@ class ProcessControlTraceTests(unittest.TestCase):
         self.assertEqual(block.count("c_longlong"), 4)
 
     def test_every_posix_and_python_call_the_adapter_makes_is_recorded(self) -> None:
-        recorded = " ".join(blob(REFS[n]) for n in REFS if n.startswith(("python-", "posix-")))
-        for call in ("os.killpg(", "os.kill(", "os.open(", "os.fchmod(", "subprocess.Popen(", "start_new_session", "SIGTERM", "SIGKILL", "setsid"):
+        recorded = " ".join(blob(REFS[n]) for n in REFS if n.startswith(("python-", "posix-", "linux-")))
+        for call in ("os.killpg(", "os.kill(", "os.open(", "os.fchmod(", "subprocess.Popen(", "start_new_session", "SIGTERM", "SIGKILL", "setsid",
+                     "os.pipe(", "os.read(", "os.write(", "os.set_blocking(", "os.waitpid(", "os.waitstatus_to_exitcode(", "signal.signal(",
+                     "select.poll(", "send_signal(", "pass_fds", "creationflags", "PR_SET_CHILD_SUBREAPER", "ctypes.CDLL(", "/proc/self/environ"):
             self.assertIn(call, PROCTREE, call)
-            self.assertIn(call, recorded, call)
+            self.assertIn(call.replace("/proc/self/", "/proc/pid/") if call.startswith("/proc/") else call, recorded, call)
+
+    def test_the_prctl_number_and_the_thread_structure_match_the_records(self) -> None:
+        self.assertIn("PR_SET_CHILD_SUBREAPER = 36  # linux/prctl.h\n", PROCTREE)
+        self.assertIn("36 is PR_SET_CHILD_SUBREAPER", REFS["linux-prctl-child-subreaper"]["limitations"])
+        block = PROCTREE[PROCTREE.index("class _ThreadEntry"):PROCTREE.index("class _Accounting")]
+        order = re.findall(r'\("(\w+)", ', block)
+        self.assertEqual(order, ["dwSize", "cntUsage", "th32ThreadID", "th32OwnerProcessID", "tpBasePri", "tpDeltaPri", "dwFlags"])
+        self.assertIn("Members in order: " + ", ".join(order), REFS["windows-threadentry32"]["limitations"])
+        self.assertEqual(block.count("wintypes.LONG"), 2)
 
     def test_the_windows_hazard_that_forces_a_platform_adapter_is_recorded(self) -> None:
         text = REFS["python-os-kill"]["enums_and_constraints_read"]

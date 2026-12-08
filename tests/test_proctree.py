@@ -7,6 +7,7 @@ failing test cannot leave sleeping processes behind.
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from hivesos import proctree
 from hivesos.proctree import ProcError
 
 WINDOWS = sys.platform == "win32"
+LINUX = sys.platform.startswith("linux")
 TREE_STUB = """
 import json, os, subprocess, sys, time
 mode, out = sys.argv[1], sys.argv[2]
@@ -188,6 +190,145 @@ class CloseTests(Base):
         self.assertFalse(t.alive())
 
 
+@unittest.skipUnless(LINUX, "the supervisor is the Linux form of the adapter")
+class SupervisorTests(Base):
+    """One test per rule of the supervisor that the platform-neutral tests above do not reach."""
+
+    def until(self, what, seconds: float = 20.0) -> None:
+        end = time.monotonic() + seconds
+        while not what():
+            self.assertLess(time.monotonic(), end, "timed out")
+            time.sleep(0.05)
+
+    def output(self, argv, env) -> str:
+        out = self.dir / "out.txt"
+        t = self.start(argv, env=env, stdout_path=str(out))
+        self.until(lambda: not t.alive())
+        return out.read_text(encoding="utf-8")
+
+    def test_the_client_gets_the_given_environment_and_nothing_the_interpreter_adds(self) -> None:
+        # no locale is set, which makes a Python supervisor set LC_CTYPE for itself
+        self.assertEqual(self.output([shutil.which("env")], {"HIVES_ONLY": "1"}), "HIVES_ONLY=1\n")
+
+    def test_the_client_does_not_inherit_the_report_pipe(self) -> None:
+        held = self.output([sys.executable, "-c", "import os; print(sum(os.path.exists(f'/proc/self/fd/{n}') for n in range(3, 200)))"], minimal_env())
+        self.assertEqual(held.strip(), "0")
+
+    def test_the_exit_code_is_the_clients_own_including_a_signal(self) -> None:
+        for code, want in (("import sys; sys.exit(3)", 3), ("import os, signal; os.kill(os.getpid(), signal.SIGKILL)", -signal.SIGKILL)):
+            t = self.start([sys.executable, "-c", code])
+            self.until(lambda: not t.alive())
+            self.assertEqual(t.poll(), want)
+
+    def test_a_program_that_cannot_be_started_is_named_with_its_cause(self) -> None:
+        with self.assertRaisesRegex(ProcError, "cannot start 'definitely-not-a-program-xyz'.*No such file"):
+            proctree.start(["definitely-not-a-program-xyz"], env=minimal_env())
+
+    def test_a_supervisor_that_cannot_become_a_subreaper_starts_nothing(self) -> None:
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, w)
+        libc = mock.Mock()
+        libc.prctl.return_value = -1
+        with mock.patch.object(proctree.ctypes, "CDLL", return_value=libc), mock.patch.object(proctree.subprocess, "Popen") as popen:
+            proctree._supervise(w, ["true"])
+        self.assertRegex(os.read(r, 4096).decode("utf-8"), r"^f .*PR_SET_CHILD_SUBREAPER was refused\n$")
+        popen.assert_not_called()
+
+    def test_a_supervisor_that_never_reports_is_killed_and_the_start_refused(self) -> None:
+        real, made = subprocess.Popen, []
+
+        def silent(command, **k):
+            made.append(real([sys.executable, "-c", "import time; time.sleep(120)"], **k))
+            return made[-1]
+        started = time.monotonic()
+        with mock.patch.object(subprocess, "Popen", silent), mock.patch.object(proctree, "READY_WAIT", 0.5):
+            with self.assertRaisesRegex(ProcError, "did not start the client"):
+                proctree.start([sys.executable, "-c", "pass"], env=minimal_env())
+        self.assertLess(time.monotonic() - started, 20, "the wait for the supervisor is not bounded")
+        self.assertIsNotNone(made[0].poll(), "the silent process was left running")
+
+    def test_a_lost_supervisor_is_never_a_success_or_a_confirmation_and_nothing_is_signalled(self) -> None:
+        t, pids = self.run_tree("stay")
+        self.addCleanup(lambda: [os.kill(p, signal.SIGKILL) for p in pids if proctree.pid_alive(p)])
+        t._proc.kill()
+        t._proc.wait(timeout=10)
+        self.assertNotIn(t.poll(), (None, 0))
+        self.assertTrue(t.alive(), "an end nobody saw is not an end")
+        started = time.monotonic()
+        with mock.patch("os.killpg") as killpg, mock.patch("os.kill") as kill:
+            r = t.terminate(grace=30, confirm_within=30)
+        self.assertEqual((r.confirmed, r.detail), (False, "the supervisor ended without saying the tree is empty"))
+        self.assertLess(time.monotonic() - started, 10, "there is nothing to wait for")
+        self.assertEqual((killpg.call_args_list, kill.call_args_list), ([], []), "an id nobody holds may belong to another process now")
+        t.close()
+        self.assertFalse(t.terminate(grace=0.2, confirm_within=1).confirmed)
+
+    def leftover(self, grandchild: str):
+        """A client that exits at once and leaves a child in its own session running `grandchild`, once that child says it is ready."""
+        ready = self.dir / "ready"
+        child = f"import os, signal, sys, time\n{grandchild}\nopen({str(ready)!r}, 'w').close()\ntime.sleep(120)"
+        parent = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}], start_new_session=True)"
+        t = self.start([sys.executable, "-c", parent])
+        self.until(ready.exists)
+        self.until(lambda: t.poll() is not None)
+        return t
+
+    def test_a_leftover_is_asked_to_end_once_before_it_is_killed(self) -> None:
+        said = self.dir / "asked"
+        # the handler records each signal, then takes a moment over its cleanup before it ends
+        t = self.leftover(f"def asked(*a):\n    os.write(os.open({str(said)!r}, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), b'x')\n"
+                          "    time.sleep(0.5)\n    os._exit(0)\nsignal.signal(signal.SIGTERM, asked)")
+        r = t.terminate(grace=5, confirm_within=10)
+        self.assertEqual((r.confirmed, r.detail, said.read_text(encoding="utf-8")), (True, "ended after the polite signal", "x"))
+
+    def test_a_supervisor_that_ends_cleanly_but_says_nothing_more_is_not_a_success(self) -> None:
+        real = subprocess.Popen
+
+        def mute(command, **k):  # it reports a started client and ends with status 0, nothing else
+            return real([sys.executable, "-c", f"import os; os.write({k['pass_fds'][0]}, b'r 1\\n')"], **k)
+        with mock.patch.object(subprocess, "Popen", mute):
+            t = self.start([sys.executable, "-c", "pass"])
+        t._proc.wait(timeout=30)
+        self.assertEqual((t.poll(), t.alive()), (1, True))
+        self.assertFalse(t.terminate(grace=0.2, confirm_within=1).confirmed)
+
+    def test_a_leftover_that_ignores_the_polite_signal_is_killed(self) -> None:
+        t = self.leftover("signal.signal(signal.SIGTERM, signal.SIG_IGN)")
+        r = t.terminate(grace=0.3, confirm_within=10)
+        self.assertEqual((r.confirmed, r.detail, t.alive()), (True, "killed", False))
+
+    def test_a_launcher_with_over_a_thousand_open_files_can_still_start_a_tree(self) -> None:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if hard != resource.RLIM_INFINITY and hard < 2048:
+            self.skipTest("the hard limit on open files is too low")
+        resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 2048), hard))
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+        held = []
+        self.addCleanup(lambda: [os.close(fd) for fd in held])
+        while not held or held[-1] < 1100:  # the report pipe then gets a number select() cannot take
+            held.append(os.open(os.devnull, os.O_RDONLY))
+        t = self.start([sys.executable, "-c", "pass"])
+        self.until(lambda: not t.alive())
+        self.assertEqual(t.poll(), 0)
+
+    def test_a_tree_whose_launcher_is_gone_is_still_supervised(self) -> None:
+        out = self.dir / "launched.json"
+        client = ("import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], start_new_session=True); "
+                  "time.sleep(1)")  # it exits after the launcher is gone, so the supervisor reports into a closed pipe
+        launcher = ("import json, os, sys\nfrom hivesos import proctree\n"
+                    f"t = proctree.start([sys.executable, '-c', {client!r}], env=dict(os.environ))\n"
+                    f"open({str(out)!r}, 'w').write(json.dumps(t.pid))\nos._exit(0)")
+        subprocess.run([sys.executable, "-c", launcher], cwd=str(Path(__file__).resolve().parent.parent), check=True, timeout=30)
+        supervisor = wait_for(out)
+        self.addCleanup(lambda: proctree.pid_alive(supervisor) and os.kill(supervisor, signal.SIGUSR1))
+        time.sleep(2)  # past the client's exit
+        self.assertTrue(proctree.pid_alive(supervisor), "the supervisor died when nobody could hear it")
+        os.kill(supervisor, signal.SIGUSR1)
+        self.assertTrue(gone(supervisor), "the supervisor did not end its tree")
+
+
 @unittest.skipUnless(WINDOWS, "job objects exist only on Windows")
 class JobObjectTests(Base):
     def launch_with_a_failing_call(self, call: str, pattern: str) -> subprocess.Popen:
@@ -211,14 +352,23 @@ class JobObjectTests(Base):
         self.launch_with_a_failing_call("AssignProcessToJobObject", "could not place pid")
         self.launch_with_a_failing_call("OpenProcess", "could not place pid")
 
+    def test_a_process_that_cannot_be_resumed_is_killed_and_reported(self) -> None:
+        self.launch_with_a_failing_call("CreateToolhelp32Snapshot", "could not resume pid")  # 0 is not a snapshot with threads
+        self.launch_with_a_failing_call("OpenThread", "could not resume pid")
+        self.launch_with_a_failing_call("ResumeThread", "could not resume pid")  # 0: no thread was suspended
+        with mock.patch.object(proctree._k32, "ResumeThread", return_value=proctree.RESUME_FAILED):
+            with self.assertRaisesRegex(ProcError, "could not resume pid"):
+                proctree.start([sys.executable, "-c", "import time; time.sleep(120)"], env=minimal_env())
+
     def test_a_job_that_cannot_be_created_is_reported_and_the_process_killed(self) -> None:
         self.launch_with_a_failing_call("CreateJobObjectW", "CreateJobObjectW failed")
 
     def test_a_process_that_ended_before_it_could_be_placed_is_not_an_error(self) -> None:
         real = subprocess.Popen
 
-        def finished(*a, **k):
+        def finished(*a, **k):  # something else ended it before it was placed
             p = real(*a, **k)
+            p.kill()
             p.wait(timeout=30)
             return p
         with mock.patch.object(subprocess, "Popen", finished), mock.patch.object(proctree._k32, "AssignProcessToJobObject", return_value=0):

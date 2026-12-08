@@ -4,6 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### After release candidate 1.0.0-rc.1 (on a branch, not accepted)
+
+- Process-tree control, audit finding M-12. On Linux each tree runs under its own supervisor, a child subreaper, so a descendant that starts its own session or is orphaned stays in the tree, and only the supervisor's report of an empty tree confirms an end. On Windows the client is created suspended, placed in its job and then resumed, so its first child is born inside. On macOS nothing changed: a descendant that leaves the process group is not contained, and no documented standard-library primitive was found that could contain it.
+- `tests/test_tree_qualification.py` is the qualification eval for each platform. It passed on Linux. On macOS its five POSIX cases fail and are marked as expected failures. The Windows cases and the Windows change have not run.
+- `TREE_CONTROL_QUALIFIED` is still empty, so every client launch is still refused. 17 ApiReference records cover the new calls.
+
 ### Release candidate 1.0.0-rc.1
 
 A candidate for review, not a usable release. It holds the specification, the safety components with their tests, and the conformance runner. No command runs a task yet, and the client adapter refuses every real launch with `process-tree-control-unverified`.

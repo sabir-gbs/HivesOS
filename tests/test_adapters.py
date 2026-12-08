@@ -124,7 +124,7 @@ class CodexAdapterTests(Base):
         ended = self.adapter.cancel(handle)
         self.assertTrue(ended.confirmed, ended.detail)
         self.assertEqual(self.adapter.locate(lease(1), handle).state, "gone")
-        if POSIX and self.pidfile.exists():  # the fake's grandchild sits in its own session, like Codex's shell tools: a known gap
+        if POSIX and self.pidfile.exists():  # the fake's grandchild sits in its own session, like Codex's shell tools: still a gap on macOS
             pid = int(self.pidfile.read_text(encoding="utf-8"))
             if proctree.pid_alive(pid):
                 os.kill(pid, 9)

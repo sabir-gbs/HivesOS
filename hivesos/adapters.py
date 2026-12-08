@@ -20,10 +20,11 @@ Known limits (shortcuts), each with its upgrade path:
 - shortcut: only processes this adapter started are polled, cancelled or located as alive. A process an earlier broker started reads as
   `unverified` while its group may live (operator-required), and as `gone` only where the empty process group proves it (POSIX). Upgrade:
   a named job (Windows) and a reattach that rebuilds the tree from the recorded group.
-- Codex starts its shell-tool children in their own session, so ending the process group on macOS and Linux does not reach them, and a
-  Windows child can escape the job before it is assigned. So no platform is in TREE_CONTROL_QUALIFIED and every launch is refused with
-  `process-tree-control-unverified` (audit finding M-12). Upgrade: track those children through the platform adapter, qualify it, then add
-  the platform.
+- No platform is in TREE_CONTROL_QUALIFIED, so every launch is refused with `process-tree-control-unverified` (audit finding M-12).
+  Codex starts its shell-tool children in their own session, and a Windows child could be born before its job was assigned. `proctree`
+  now contains the first on Linux (a supervisor that is a child subreaper) and closes the second on Windows (a suspended start). On macOS
+  a descendant in its own session is still not contained and cannot be with the standard library. A platform is added only once
+  tests/test_tree_qualification.py has passed on it and the owner has approved it.
 - shortcut: no `resume` yet, so the broker treats both providers as unable to resume and every session is ephemeral. Upgrade: add the
   documented resume forms to `hivesos.argv` with their ApiReference records.
 """
@@ -49,8 +50,9 @@ CODEX = "codex"
 MAX_READ = 1 << 20  # bytes read from the output file per poll
 CLAUDE_AUTH = frozenset({"authentication_failed", "oauth_org_not_allowed", "account_on_hold"})
 # Platforms where proctree's whole-tree control is qualified (immediate Windows children, a separate-session POSIX descendant, a held lease on
-# an uncertain end). None yet, so every launch is refused (audit finding M-12, owner decision 2026-12-04: fail closed). There is deliberately
-# no argument that vouches for a controller: a platform is added here, by a reviewed change, once its qualification evals pass.
+# an uncertain end: tests/test_tree_qualification.py). None yet, so every launch is refused (audit finding M-12, owner decision 2026-12-04:
+# fail closed). There is deliberately no argument that vouches for a controller: a platform is added here, by a reviewed change, once its
+# qualification evals pass and the owner approves.
 TREE_CONTROL_QUALIFIED: frozenset[str] = frozenset()
 
 Choose = Callable[[LaunchRequest], "tuple[str, str]"]  # the exact model and effort for a request, from the catalog
