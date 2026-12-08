@@ -9,22 +9,29 @@ A report is `FAKE_PASS` on fakes, never `LIVE_PASS`.
 The report and the console carry no value a fixture produced at run time: checks and planted faults are numbered, and each problem is one fixed code
 (owner decision, 2026-12-06). A run-time value can hold a path that names the account or a credential, and no scrub can be complete. Rerun an eval
 locally to see the values.
+
+`python3 -m conformance.report PATH` checks a report file against the checkout it runs from and prints `consistent` or the problem codes. That cannot
+show a run happened. The release check is `--expected-sha256 DIGEST PATH`, with the digest taken from the record of whoever ran the evals. Like the
+release run it is refused unless Python was started with -B -E -S, with no pycache prefix, on a tree with no compiled file.
 """
 from __future__ import annotations
 
+import builtins
+import contextlib
 import hashlib
 import inspect
 import json
 import os
-import tempfile
+import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence, TextIO
 
-from conformance import EVAL_IDS
+from conformance import EVAL_IDS, fixtures
 from conformance.runner import Fixture, Result
 from conformance.support import ROOT, sha
-from hivesos.evidence import canonical, digest
+from hivesos.evidence import digest
 from hivesos.inventory import _host
 from hivesos.isolation import _walk
 from hivesos.workspace import Snapshot
@@ -35,9 +42,19 @@ STATUSES = ("FAKE_PASS", "FAIL", "NOT_RUN")
 # shortcut: mirrors .gitignore by hand, upgrade: read the ignore rules from git if the two drift
 SKIP_TOP = (".git", ".venv", ".hivesos-private", "sessions", "generated")
 SKIP_ANY = ("__pycache__", ".DS_Store")
-OUTPUT_DIR = "generated"  # the one place inside the repository a report may be written: ignored by git and by `tree`
 CONTROL_PROBLEMS = ("control-not-detected", "control-crashed", "control-timed-out")
 PLAIN_PROBLEMS = ("no-checks", "no-negative-control")
+ROW_CODES = ("real: check-failed", "real: scenario-error", "real: timeout", "unknown-problem", *PLAIN_PROBLEMS)
+REPORT_PROBLEMS = ("snapshot-changed-during-run",)
+REPORT_KEYS = {"format", "version", "live", "generated_at", "arguments", "host", "snapshot", "evals", "counts", "problems", "exit", "report_sha256"}
+ROW_KEYS = {"eval_id", "title", "status", "checks", "check_names", "controls", "problems", "source"}
+STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+HOST_FIELDS = {  # all a report may say about the host: no free text from the machine or from a resealer
+    "system": re.compile(r"Darwin|Linux|Windows|unknown"),
+    "release": re.compile(r"[0-9]{1,6}(\.[0-9]{1,6}){0,3}|unknown"),
+    "machine": re.compile(r"x86_64|AMD64|arm64|ARM64|aarch64|armv7l|i[3-6]86|ppc64le|s390x|riscv64|unknown"),
+    "python": re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}"),
+}
 
 
 def _files(root: str | os.PathLike[str]) -> dict[str, str]:
@@ -68,29 +85,17 @@ def tree(root: str | os.PathLike[str]) -> dict[str, Any]:
     return _snapshot(_files(root))
 
 
-def allowed_output(path: Path, root: Path = ROOT) -> bool:
-    """A report path is allowed outside root, or under root's ignored output directory. root is found by file identity, not by spelling, so a
-    differently cased or linked path to the same directory is still inside it."""
-    home = os.stat(root)
-    below: list[str] = []  # names from the leaf up to the child of root
-    for here in (path, *path.parents):
-        try:
-            if os.path.samestat(os.stat(here), home):
-                return len(below) > 1 and below[-1] == OUTPUT_DIR
-        except OSError:  # a part that does not exist yet is not root
-            pass
-        below.append(here.name)
-    return True
+def bytecode(root: str | os.PathLike[str]) -> bool:
+    """True when the tree holds a compiled file, or a __pycache__ entry Python could read one through, a link included. The tree hash skips them, so a
+    release step must start with none, or it may run code no hash covers."""
+    return any(name.endswith(".pyc") or "__pycache__" in name.split("/") for name, _, _ in _walk(Path(root), skip=SKIP_TOP))
 
 
-def output_path(value: str, root: Path = ROOT) -> Path | None:
-    """The report path for a typed value, or None when it is refused: a link, an existing directory, or a place that could replace a source file.
-    The parent is resolved and the leaf is not, so a link at the leaf is refused instead of followed."""
-    typed = Path(value)
-    path = typed.parent.resolve() / typed.name  # "", "." and ".." name a directory, refused below
-    if path.is_symlink() or path.is_dir() or not allowed_output(path, root):
-        return None
-    return path
+def release_refusal(root: str | os.PathLike[str]) -> str | None:
+    """Why this interpreter must not run a release step on root, or None. -X pycache_prefix reads bytecode from outside the tree."""
+    if not (sys.flags.dont_write_bytecode and sys.flags.ignore_environment and sys.flags.no_site) or sys.pycache_prefix is not None:
+        return "release-run-needs-B-E-S"
+    return "bytecode-cache-present" if bytecode(root) else None
 
 
 def _code(problem: str, controls: Mapping[str, str]) -> str:
@@ -102,14 +107,29 @@ def _code(problem: str, controls: Mapping[str, str]) -> str:
     return kind if kind in PLAIN_PROBLEMS and not detail else "unknown-problem"
 
 
+def _source(fixture: Fixture) -> Path:
+    return Path(inspect.getsourcefile(fixture.scenario) or "").resolve()
+
+
+def _controls(fixture: Fixture) -> dict[str, str]:
+    return {name: f"control-{n}" for n, name in enumerate(sorted(fixture.sabotage), 1)}  # the order execute() tries them in
+
+
 def entry(fixture: Fixture, result: Result) -> dict[str, Any]:
     """The public row for one eval: numbered checks and planted faults, fixed problem codes, and the fixture's source file by path and hash."""
-    controls = {name: f"control-{n}" for n, name in enumerate(sorted(fixture.sabotage), 1)}  # the order execute() tries them in
-    source = Path(inspect.getsourcefile(fixture.scenario) or "").resolve()
+    controls = _controls(fixture)
+    source = _source(fixture)
     return {"eval_id": result.eval_id, "title": fixture.title, "status": result.status, "checks": result.checks,
             "check_names": [f"check-{n}" for n in range(1, result.checks + 1)], "controls": [controls[name] for name in result.controls],
             "problems": [_code(p, controls) for p in result.problems],
             "source": {"path": source.relative_to(ROOT).as_posix(), "sha256": sha(source.read_bytes())}}
+
+
+def _plain_host() -> dict[str, str]:
+    """The host reduced to what HOST_FIELDS allows. A kernel release suffix is free text, so only its leading numbers are kept."""
+    host = _host()
+    host["release"] = host["release"].partition("-")[0]
+    return {key: value if HOST_FIELDS[key].fullmatch(value) else "unknown" for key, value in host.items()}
 
 
 def not_run(eval_id: str) -> dict[str, Any]:
@@ -141,7 +161,7 @@ def build(evals: Sequence[dict[str, Any]], *, snapshot: dict[str, Any], after: d
     when = when or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     counts = tally(evals)
     problems = [] if after == snapshot else ["snapshot-changed-during-run"]
-    return seal({"format": FORMAT, "version": VERSION, "live": False, "generated_at": when, "arguments": list(arguments), "host": _host(),
+    return seal({"format": FORMAT, "version": VERSION, "live": False, "generated_at": when, "arguments": list(arguments), "host": _plain_host(),
                  "snapshot": snapshot, "evals": list(evals), "counts": counts, "problems": problems,
                  "exit": exit_status(counts, arguments, problems)})
 
@@ -150,15 +170,32 @@ def _strings(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(s, str) for s in value)
 
 
-def _row_holds(row: Mapping[str, Any], files: Mapping[str, str]) -> bool:
-    """A row is a bare no-fixture row, or a fixture row whose source is in the tree with the same hash and whose result is consistent."""
-    if "source" not in row:
-        return row == not_run(row["eval_id"])
-    src, checks, names, controls, problems = (row.get(k) for k in ("source", "checks", "check_names", "controls", "problems"))
-    if not (isinstance(src, dict) and isinstance(src.get("path"), str) and files.get(src["path"]) == src.get("sha256")
-            and type(checks) is int and checks >= 0 and names == [f"check-{n}" for n in range(1, checks + 1)] and _strings(controls) and _strings(problems)):
+def _row_holds(row: Mapping[str, Any], files: Mapping[str, str], fixture: Fixture | None) -> bool:
+    """A row is a bare no-fixture row for an eval with no registered fixture, or exactly the row entry() can give for the registered fixture: its
+    title, its source file by path with the tree's hash, numbered checks and planted faults, and fixed problem codes consistent with its status.
+    The registry is the checkout's own, never the report's claim."""
+    if fixture is None or "source" not in row:
+        return fixture is None and row == not_run(row["eval_id"])
+    path = _source(fixture).relative_to(ROOT).as_posix()
+    if set(row) != ROW_KEYS or row["title"] != fixture.title or path not in files or row["source"] != {"path": path, "sha256": files[path]}:
         return False
-    return checks > 0 and bool(controls) and not problems if row["status"] == "FAKE_PASS" else bool(problems)
+    checks, names, controls, problems = (row[k] for k in ("checks", "check_names", "controls", "problems"))
+    if not (type(checks) is int and _strings(names) and checks == len(names) and all(name == f"check-{n}" for n, name in enumerate(names, 1))
+            and _strings(controls) and _strings(problems)):
+        return False
+    labels = list(_controls(fixture).values())
+    if controls != [label for label in labels if label in controls]:  # caught faults, in order
+        return False
+    if "real: timeout" in problems:  # the run stopped there: no check is counted and no planted fault was tried
+        done = problems[:-1]
+        return (checks == 0 and not controls and set(done) <= {"real: check-failed", "real: scenario-error"}  # the timeout is last
+                and row["status"] == ("FAIL" if done else "NOT_RUN"))
+    tried = [p.partition(": ")[2] for p in problems if p.partition(": ")[0] in CONTROL_PROBLEMS]
+    late = sum(p.startswith("control-timed-out: ") for p in problems)
+    return (set(problems) <= {*ROW_CODES, *(f"{kind}: {label}" for kind in CONTROL_PROBLEMS for label in labels)}
+            and sorted([*controls, *tried]) == sorted(labels)  # each planted fault once: caught, or exactly one problem
+            and ("no-checks" in problems) == (checks == 0) and ("no-negative-control" in problems) == (not labels)
+            and row["status"] == ("FAIL" if len(problems) > late else "NOT_RUN" if late else "FAKE_PASS"))
 
 
 def verify(report: object, root: str | os.PathLike[str]) -> list[str]:
@@ -172,10 +209,15 @@ def verify(report: object, root: str | os.PathLike[str]) -> list[str]:
         if digest(body) != report.get("report_sha256"):
             return ["report-hash-mismatch"]
         version, evals, counts, recorded, arguments, code = (report[k] for k in ("version", "evals", "counts", "problems", "arguments", "exit"))
-        snapshot = report["snapshot"]
-        if not (type(version) is int and _strings(recorded) and _strings(arguments) and isinstance(evals, list) and all(isinstance(e, dict) for e in evals)
+        snapshot, host = report["snapshot"], report["host"]
+        if not (set(report) == REPORT_KEYS and STAMP.fullmatch(report["generated_at"])
+                and isinstance(host, dict) and set(host) == set(HOST_FIELDS)
+                and all(HOST_FIELDS[k].fullmatch(v) for k, v in host.items())
+                and isinstance(snapshot, dict) and type(snapshot.get("files")) is int and type(version) is int and _strings(recorded)
+                and set(recorded) <= set(REPORT_PROBLEMS) and _strings(arguments) and isinstance(evals, list) and all(isinstance(e, dict) for e in evals)
                 and isinstance(counts, dict) and set(counts) == set(STATUSES) and all(type(n) is int for n in counts.values()) and type(code) is int):
             return ["malformed"]
+        datetime.strptime(report["generated_at"], "%Y-%m-%dT%H:%M:%SZ")  # the pattern alone allows a date that never was
         if version != VERSION:
             return ["unsupported-version"]
         if report["live"] is not False or any(e["status"] not in STATUSES for e in evals):
@@ -191,30 +233,106 @@ def verify(report: object, root: str | os.PathLike[str]) -> list[str]:
         return ["malformed"]
     try:
         files = _files(root)
+        bound = _snapshot(files)  # a name with no UTF-8 form cannot be framed either
     except ValueError:
         return problems + ["snapshot-unbindable"]
-    if _snapshot(files) != snapshot:
+    if bound != snapshot:
         problems.append("snapshot-mismatch")
     try:
-        if not all(_row_holds(row, files) for row in evals):
+        known = fixtures()
+        if not all(_row_holds(row, files, known.get(row["eval_id"])) for row in evals):
             problems.append("fixture-evidence-mismatch")
-    except (KeyError, TypeError):
+    except (KeyError, TypeError, ValueError):
         problems.append("fixture-evidence-mismatch")
     return problems
 
 
-def write(report: dict[str, Any], path: str | os.PathLike[str]) -> None:
-    """Write LF JSON through a fresh temporary sibling, so a failed write never leaves half a report and no existing file is followed or replaced
-    except the target itself."""
-    data = (json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
-    canonical(report)  # refuses a value with no single JSON form before anything is written
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=target.parent)
+def render(report: dict[str, Any]) -> str:
+    """The report as the command prints it: ASCII JSON with LF lines, so no console or locale encoding changes the bytes a release record pins."""
+    return json.dumps(report, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+
+
+def _load(data: bytes) -> object:
+    return json.loads(data.decode("utf-8"), object_pairs_hook=_unique)
+
+
+def verify_release(data: bytes, root: str | os.PathLike[str], expected: str) -> list[str]:
+    """[] only when data is the exact file whose SHA-256 the release record holds, it verifies, and every eval of a --require-all run is a FAKE_PASS.
+    The digest must come from that record: the hash inside a report says nothing about who made it."""
+    if hashlib.sha256(data).hexdigest() != expected.lower():
+        return ["release-evidence-mismatch"]
+    report = _load(data)
+    problems = verify(report, root)
+    if not problems and ("--require-all" not in report["arguments"] or report["counts"]["FAKE_PASS"] != len(EVAL_IDS)):
+        return ["release-evals-incomplete"]  # an exit status of 0 follows from the verified counts
+    return problems
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """The parser keeps the last of a repeated key, so an earlier value would pass every check unseen."""
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("a repeated key")
+    return found
+
+
+def error_kind(err: BaseException) -> str:
+    """The nearest built-in class of an error. A class made at run time can be named anything, a path or a credential included, and its metaclass can
+    override the usual reads, so both go through type's own descriptors."""
+    name_of, bases_of = type.__dict__["__name__"].__get__, type.__dict__["__mro__"].__get__
+    return next(name_of(c) for c in bases_of(type(err)) if getattr(builtins, name_of(c), None) is c)
+
+
+@contextlib.contextmanager
+def quiet() -> Iterator[tuple[TextIO, TextIO]]:
+    """Streams for a command's own lines, on duplicates of descriptors 1 and 2, which then point at the null device until the process ends. So nothing the
+    checkout's code prints reaches the console: not from a thread or child past its time limit, nor a warning that names an absolute path."""
+    with open(os.devnull, "wb") as discard, os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n") as console, \
+            os.fdopen(os.dup(2), "w", encoding="utf-8", newline="\n") as errors:
+        os.dup2(discard.fileno(), 1)
+        os.dup2(discard.fileno(), 2)
+        yield console, errors
+
+
+def guarded(command: Callable[[], int], errors: TextIO | None = None) -> int:
+    """Run a command's entry point. A traceback names absolute paths, which may name the account, so only the error's kind is printed."""
     try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        os.replace(temp, target)
-    except BaseException:
-        Path(temp).unlink(missing_ok=True)
-        raise
+        return command()
+    except Exception as err:
+        print(f"internal-error: {error_kind(err)}", file=errors or sys.stderr)
+        return 2
+
+
+def main(argv: Sequence[str], root: str | os.PathLike[str] = ROOT, console: TextIO | None = None, errors: TextIO | None = None) -> int:
+    """Check the report file against root. Prints each problem code, or "consistent", or "verified" for the pinned release check; exit 0 for those,
+    1 for problems, 2 for a file that cannot be read."""
+    console, errors = console or sys.stdout, errors or sys.stderr
+    pinned = len(argv) == 3 and argv[0] == "--expected-sha256"
+    if len(argv) != 1 and not pinned:
+        print("usage: python3 -m conformance.report [--expected-sha256 DIGEST] PATH", file=errors)
+        return 2
+    try:
+        data = Path(argv[-1]).read_bytes()
+        problems = verify_release(data, root, argv[1]) if pinned else verify(_load(data), root)
+    except (OSError, ValueError, RecursionError) as err:  # named by kind only: its message carries the path
+        print(f"cannot read the report: {error_kind(err)}", file=errors)
+        return 2
+    print("\n".join(problems) or ("verified" if pinned else "consistent"), file=console)
+    return 1 if problems else 0
+
+
+def cli() -> int:
+    """The command as run. The pinned check is a release step, so it needs the same interpreter and clean tree as the release run."""
+    def command() -> int:
+        refusal = release_refusal(ROOT) if sys.argv[1:2] == ["--expected-sha256"] else None
+        if refusal:
+            print(refusal, file=errors)
+            return 2
+        return main(sys.argv[1:], console=console, errors=errors)
+
+    with quiet() as (console, errors):
+        return guarded(command, errors)
+
+
+if __name__ == "__main__":
+    sys.exit(cli())

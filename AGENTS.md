@@ -13,7 +13,7 @@ python3 -m unittest discover -s tests -t .   # all tests, must pass
 python3 -m hivesos.specgen --check           # generated files match the spec, exit 0
 python3 -m hivesos.specgen                   # regenerate after a spec change
 python3 -m examples.lease_demo               # quickstart demo
-python3 -m conformance [RT-nn] [--require-all] [--json PATH]   # runtime evals on fakes: FAKE_PASS, FAIL or NOT_RUN, never LIVE_PASS
+python3 -m conformance [RT-nn] [--require-all] [--json -]      # runtime evals on fakes: FAKE_PASS, FAIL or NOT_RUN, never LIVE_PASS
 ```
 
 ## Layout

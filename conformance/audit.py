@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 
 from conformance.runner import Fixture, Impl, Run, variant
-from conformance.support import MANIFESTS, ROOT, SNAPSHOTS, WHEN, sha, three_round_ledger
+from conformance.support import MANIFESTS, ROOT, SNAPSHOTS, WHEN, sha, stub_env, three_round_ledger
 from hivesos.apiref import Fetched, verify_reference
 from hivesos.evals import Run as Executed
 from hivesos.figures import Reproduction, check_correction, check_figures, reconcile_figures, verify_calculation
@@ -106,7 +106,7 @@ RT13 = Fixture("RT-13", "mixed mandatory results with a high rubric score", _rt1
 
 
 def _python(argv, cwd):  # type: ignore[no-untyped-def]
-    done = subprocess.run(list(argv), cwd=cwd, capture_output=True, timeout=60, check=False)
+    done = subprocess.run(list(argv), cwd=cwd, env=stub_env(), capture_output=True, timeout=60, check=False)
     return Executed(done.returncode, done.stdout)
 
 

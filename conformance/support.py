@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import sys
 from pathlib import Path
 from typing import Mapping
 
@@ -16,6 +18,11 @@ WHEN = "2026-12-05T09:00:00Z"
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def stub_env() -> dict[str, str]:
+    """The environment a fixture's child process gets: nothing of the caller's but what Windows needs to start Python."""
+    return {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if sys.platform == "win32" else {}
 
 
 SNAPSHOTS = {n: sha(f"conformance snapshot {n}".encode()) for n in (1, 2, 3)}

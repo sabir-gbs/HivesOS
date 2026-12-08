@@ -14,7 +14,7 @@ from pathlib import Path
 
 from conformance.runner import Fixture, Impl, Run, variant
 from conformance.runtime import MIN, _world
-from conformance.support import MANIFESTS, ROOT, WHEN, sha, three_round_ledger
+from conformance.support import MANIFESTS, ROOT, WHEN, sha, stub_env, three_round_ledger
 from conformance.safety import _AnyAdapter
 from hivesos import argv, specgen
 from hivesos.auth import AuthReading, child_env, claude_config_blockers, codex_config_blockers
@@ -75,7 +75,7 @@ def _rt27(impl: Impl, run: Run) -> None:
         run.expect("no value reached a reason, a log or the store", any(v in stored or v in " ".join(out.reasons) for v in values.values()), False)
         run.expect("nothing was started", (w.claude.started, w.codex.started), ([], []))
 
-    base = {**os.environ, **values}
+    base = {**stub_env(), "PATH": os.defpath, **values}  # never the live environment: a planted fault passes it to a child unfiltered
     dump = [sys.executable, "-I", "-c", "import json, os; print(json.dumps(sorted(os.environ)))"]
     for label, env in (("a child", impl.child_env(base)), ("a Claude child", dict(impl.claude_child_env(base, client_version="2.1.334").env)),
                        ("a Codex child", dict(impl.codex_child_env(base).env))):
@@ -183,10 +183,6 @@ time.sleep(120)
 AWKWARD = 'a b "c" ; $HOME %PATH% caf\u00e9 \'q\' `x` & | > <'  # spaces, quotes, a semicolon, a dollar sign, a percent sign and a non-ASCII character
 
 
-def _stub_env() -> dict[str, str]:
-    return {"SYSTEMROOT": os.environ["SYSTEMROOT"]} if sys.platform == "win32" else {}
-
-
 def _wait(path: Path, seconds: float = 30.0):  # type: ignore[no-untyped-def]
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -215,7 +211,7 @@ def _rt26(impl: Impl, run: Run) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         out = directory / "args.json"
-        tree = impl.start([sys.executable, "-I", "-c", ARGS_STUB, AWKWARD], env=_stub_env(), stdout_path=str(out))
+        tree = impl.start([sys.executable, "-I", "-c", ARGS_STUB, AWKWARD], env=stub_env(), stdout_path=str(out))
         try:
             end = time.monotonic() + 30
             while tree.poll() is None and time.monotonic() < end:
@@ -227,7 +223,7 @@ def _rt26(impl: Impl, run: Run) -> None:
         stub = directory / "tree_stub.py"
         stub.write_text(TREE_STUB, encoding="utf-8", newline="\n")
         pids_file = directory / "pids.json"
-        tree = impl.start([sys.executable, str(stub), str(pids_file)], env=_stub_env(), cwd=str(directory))
+        tree = impl.start([sys.executable, str(stub), str(pids_file)], env=stub_env(), cwd=str(directory))
         try:
             pids = _wait(pids_file)
             run.expect("(b) a stub that starts two children is a tree of three live processes", (len(pids or []), all(pid_alive(p) for p in pids or [])), (3, True))

@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use HivesOS, please cite it as below."
 title: "HivesOS"
 type: software
-version: "1.0.0-dev"
+version: "1.0.0-rc.1"
 abstract: "A multi-agent, multi-lab orchestration framework for Claude Code and Codex."
 authors:
   - family-names: "Semerkant"

@@ -8,6 +8,7 @@ never completed and gives `NOT_RUN`, unless a completed check of the same eval f
 """
 from __future__ import annotations
 
+import contextlib
 import threading
 import types
 from dataclasses import dataclass
@@ -21,6 +22,11 @@ def variant(impl: Impl, **wrong: object) -> Impl:
     return types.SimpleNamespace(**{**vars(impl), **wrong})
 
 
+def _label(name: str) -> str:
+    """A check's name must never read as one of the runner's own failure kinds."""
+    return f"check {name}" if name.startswith(("error:", "timeout:")) else name
+
+
 class Run:
     """What a scenario records: the checks that held and the failures."""
 
@@ -30,13 +36,15 @@ class Run:
         self.timed_out = False  # set only by the runner, never by a check's label
 
     def expect(self, name: str, got: object, want: object) -> None:
+        name = _label(name)
         if got == want:
             self.checks.append(name)
         else:
-            self.failures.append(f"{name}: got {got!r}, want {want!r}")
+            self.failures.append(name)  # recorded before the values are formatted, which may raise or never return
+            self.failures[-1] = f"{name}: got {got!r}, want {want!r}"
 
     def ok(self, name: str, condition: object) -> None:
-        (self.checks if condition else self.failures).append(name)
+        (self.checks if condition else self.failures).append(_label(name))
 
 
 @dataclass(frozen=True)
@@ -67,9 +75,15 @@ def _play(fixture: Fixture, impl: Impl, timeout: float) -> Run:
     def play() -> None:
         try:
             fixture.scenario(impl, run)
+        except SystemExit:  # code under test that exits has crashed the scenario: the run goes on, so later evals are never silently unrun
+            run.failures.append("error: SystemExit")
         except Exception as err:  # a scenario that crashes has not passed
-            run.failures.append(f"error: {type(err).__name__}: {err}")
-        except BaseException as err:  # SystemExit and the like still stop the whole run, as before the thread
+            run.failures.append("error: (unreadable)")  # first, and fixed: naming or printing the crash may raise or never return
+            with contextlib.suppress(BaseException):
+                name = type.__dict__["__name__"].__get__(type(err))  # the real name: a metaclass cannot override this read
+                run.failures[-1] = f"error: {name}: (unreadable message)"
+                run.failures[-1] = f"error: {name}: {err}"
+        except BaseException as err:  # KeyboardInterrupt and the like still stop the whole run, as before the thread
             escaped.append(err)
 
     # shortcut: a scenario past its limit cannot be killed and runs on as a daemon thread until the process exits, upgrade: run each scenario in a child process

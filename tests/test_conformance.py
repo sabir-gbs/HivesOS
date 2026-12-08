@@ -19,6 +19,7 @@ from unittest import mock
 
 from conformance import EVAL_IDS, Fixture, Result, Run, execute, fixtures, report, variant
 from conformance.__main__ import main as conformance_main
+from hivesos.isolation import _is_link
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -70,6 +71,92 @@ class ExecuteTests(unittest.TestCase):
         got = execute(fixture(scenario=boom))
         self.assertEqual(got.status, "FAIL")
         self.assertEqual(got.problems[0], "real: error: RuntimeError: boom")
+
+    def test_a_scenario_that_exits_is_a_crash_and_the_run_goes_on(self) -> None:
+        def leaves(impl, run):  # type: ignore[no-untyped-def]
+            sys.exit(0)
+
+        got = execute(fixture(scenario=leaves))
+        self.assertEqual((got.status, got.problems[0]), ("FAIL", "real: error: SystemExit"))
+        self.assertIn("control-crashed: adds instead", got.problems)
+
+    def test_a_crash_whose_message_cannot_be_read_is_still_a_failure(self) -> None:
+        class Mute(Exception):
+            def __str__(self) -> str:
+                raise RuntimeError("no message")
+
+        def mute(impl, run):  # type: ignore[no-untyped-def]
+            scenario(impl, run)
+            if impl is REAL:
+                raise Mute
+
+        with mock.patch("threading.excepthook") as traceback:  # nothing escapes the scenario thread, so no traceback is printed
+            got = execute(fixture(scenario=mute))
+        traceback.assert_not_called()
+        self.assertEqual((got.status, got.problems), ("FAIL", ("real: error: Mute: (unreadable message)",)))
+
+    def test_a_check_label_never_reads_as_a_crash_or_a_timeout(self) -> None:
+        def labels(impl, run):  # type: ignore[no-untyped-def]
+            run.ok("held", True)
+            run.ok("timeout: honoured", impl.double(1) == 2)
+            run.expect("error: reported", impl.double(2), 4)
+
+        fix = fixture(scenario=labels, impl=variant(REAL, double=lambda x: x + 3))
+        self.assertEqual(report.entry(fix, execute(fix))["problems"], ["real: check-failed", "real: check-failed"])
+
+    def stalled(self):  # type: ignore[no-untyped-def]
+        """A text method that does not return until the test ends."""
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def wait(_) -> str:  # type: ignore[no-untyped-def]
+            release.wait()
+            return "late"
+
+        return wait
+
+    def test_a_failed_check_is_kept_when_its_values_never_format(self) -> None:
+        value = type("Slow", (), {"__repr__": self.stalled()})()
+
+        def slow(impl, run):  # type: ignore[no-untyped-def]
+            run.expect("values differ", value, None)
+
+        got = execute(fixture(scenario=slow, sabotage={}), timeout=0.5)
+        self.assertEqual((got.status, got.problems), ("FAIL", ("real: values differ", "real: timeout: still running after 0.5 s")))
+
+    def test_a_crash_is_kept_when_its_message_never_returns(self) -> None:
+        error = type("Stuck", (Exception,), {"__str__": self.stalled()})
+
+        def stuck(impl, run):  # type: ignore[no-untyped-def]
+            raise error
+
+        got = execute(fixture(scenario=stuck, sabotage={}), timeout=0.5)
+        self.assertEqual((got.status, got.problems),
+                         ("FAIL", ("real: error: Stuck: (unreadable message)", "real: timeout: still running after 0.5 s")))
+
+    def test_a_crash_that_hides_its_class_name_is_still_a_failure(self) -> None:
+        class Hidden(type):  # properties, so type.__getattribute__ would run them too
+            @property
+            def __name__(cls) -> str:
+                raise RuntimeError("no name")
+
+            @property
+            def __mro__(cls) -> tuple:  # type: ignore[type-arg]
+                raise RuntimeError("no bases")
+
+        class Nameless(Exception, metaclass=Hidden):
+            pass
+
+        def crashes(impl, run):  # type: ignore[no-untyped-def]
+            scenario(impl, run)
+            if impl is REAL:
+                raise Nameless
+
+        with mock.patch("threading.excepthook") as traceback:
+            got = execute(fixture(scenario=crashes))
+        traceback.assert_not_called()
+        self.assertEqual((got.status, got.problems), ("FAIL", ("real: error: Nameless: ",)))
+        self.assertEqual(report.error_kind(Nameless()), "Exception")
 
     def test_a_planted_fault_that_only_crashes_the_scenario_is_not_caught(self) -> None:
         def raises(x):  # type: ignore[no-untyped-def]
@@ -167,20 +254,48 @@ class RegistryTests(unittest.TestCase):
         self.assertTrue(all(f.eval_id == key for key, f in found.items()))
 
     def test_every_registered_fixture_is_a_fake_pass_with_negative_controls(self) -> None:
+        scratch = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(contextlib.chdir(scratch))  # code under test runs in this process: a relative write must not land in the repository
         for eval_id, fix in fixtures().items():
             with self.subTest(eval_id):
                 got = execute(fix)
-                self.assertEqual((got.status, got.problems), ("FAKE_PASS", ()))
+                row = report.entry(fix, got)  # a failure prints as its fixed code, never as a value the fixture produced
+                self.assertEqual((row["status"], row["problems"]), ("FAKE_PASS", []))
                 self.assertGreaterEqual(len(got.controls), 1)
                 self.assertGreaterEqual(got.checks, 5)
 
 
-def copy_checkout(dest: Path) -> Path:
-    """A copy of the repository without git data, ignored directories, bytecode or links, so a command under test can never write into the real one."""
-    def ignored(directory: str, names: list) -> list:  # type: ignore[type-arg]
-        return [n for n in names if n in report.SKIP_TOP or n in report.SKIP_ANY or n.endswith(".pyc") or Path(directory, n).is_symlink()]
+    def test_rt27_gives_its_children_only_a_synthetic_environment(self) -> None:
+        self.enterContext(contextlib.chdir(self.enterContext(tempfile.TemporaryDirectory())))  # code under test runs in this process
+        fix, seen = fixtures()["RT-27"], []
 
-    shutil.copytree(ROOT, dest, ignore=ignored)
+        def record(base):  # type: ignore[no-untyped-def]
+            seen.append(set(base))
+            return fix.impl.child_env(base)
+
+        with mock.patch.dict(os.environ, {"HIVESOS_LIVE_ONLY": "x"}):
+            got = execute(Fixture(fix.eval_id, fix.title, fix.scenario, variant(fix.impl, child_env=record), {}))
+        self.assertEqual(got.problems, ("no-negative-control",))
+        self.assertNotIn("HIVESOS_LIVE_ONLY", seen[0])
+
+    def test_rt21_gives_its_children_no_ambient_environment(self) -> None:
+        from conformance.audit import _python
+
+        program = "import os; print('ambient' if 'HIVESOS_LIVE_ONLY' in os.environ else 'clean')"
+        with mock.patch.dict(os.environ, {"HIVESOS_LIVE_ONLY": "x"}), tempfile.TemporaryDirectory() as tmp:
+            got = _python([sys.executable, "-I", "-c", program], tmp)
+        self.assertEqual(got.output.split(), [b"clean"])
+
+
+def copy_checkout(dest: Path, source: Path = ROOT) -> Path:
+    """A copy of the repository without git data, ignored directories, bytecode, links or junctions, so a relative write by a command under test lands
+    in the copy. An absolute path can still reach the repository: this is not a sandbox."""
+    def ignored(directory: str, names: list) -> list:  # type: ignore[type-arg]
+        with os.scandir(directory) as entries:
+            linked = {e.name for e in entries if _is_link(e)}
+        return [n for n in names if n in report.SKIP_TOP or n in report.SKIP_ANY or n.endswith(".pyc") or n in linked]
+
+    shutil.copytree(source, dest, ignore=ignored)
     return dest
 
 
@@ -191,16 +306,182 @@ class CommandTests(unittest.TestCase):
         cls.addClassCleanup(scratch.cleanup)
         cls.checkout = copy_checkout(Path(scratch.name, "checkout"))
 
+    def setUp(self) -> None:
+        confined = mock.patch("conformance.__main__.ROOT", self.checkout)  # in-process runs judge and hash the scratch copy, never the repository
+        confined.start()
+        self.addCleanup(confined.stop)
+        self.enterContext(contextlib.chdir(self.checkout))  # and a relative write by code under test lands in the copy
+
     def run_cli(self, *args: str) -> subprocess.CompletedProcess:  # type: ignore[type-arg]
-        return subprocess.run([sys.executable, "-B", "-m", "conformance", *args], cwd=self.checkout, capture_output=True, text=True, encoding="utf-8",
-                              timeout=300, check=False)
+        # -E and -S: no inherited PYTHON* setting or site path can import another checkout's package in place of the scratch copy
+        return subprocess.run([sys.executable, "-B", "-E", "-S", "-m", "conformance", *args], cwd=self.checkout, capture_output=True, text=True,
+                              encoding="utf-8", timeout=300, check=False)
+
+    def test_the_scratch_copy_takes_no_private_directory_link_or_junction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "source")
+            for name in (".hivesos-private", "sessions", "junction"):
+                (source / name).mkdir(parents=True)
+                (source / name / "marker").write_bytes(b"x")
+            (source / "kept.py").write_bytes(b"pass\n")
+            with mock.patch(f"{__name__}._is_link", lambda entry: entry.name == "junction"):
+                copy_checkout(Path(tmp, "copy"), source)
+            self.assertEqual([p.name for p in Path(tmp, "copy").iterdir()], ["kept.py"])
 
     def test_cli_runs_are_confined_to_the_scratch_checkout(self) -> None:
         with mock.patch("subprocess.run") as run:
             self.run_cli("RT-24")
         args, kwargs = run.call_args
-        self.assertEqual((kwargs["cwd"], "-B" in args[0]), (self.checkout, True))
+        self.assertEqual((kwargs["cwd"], args[0][1:6]), (self.checkout, ["-B", "-E", "-S", "-m", "conformance"]))
         self.assertFalse(Path(kwargs["cwd"]).resolve().is_relative_to(ROOT.resolve()))
+
+    def test_in_process_runs_are_confined_to_the_scratch_checkout(self) -> None:
+        import conformance.__main__ as cli
+        self.assertEqual((cli.ROOT, Path.cwd().resolve()), (self.checkout, self.checkout.resolve()))
+        self.assertFalse(Path(cli.ROOT).resolve().is_relative_to(ROOT.resolve()))
+
+    def test_the_cli_ignores_inherited_python_import_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "conformance.py").write_text("raise SystemExit('wrong checkout')\n", encoding="utf-8", newline="\n")
+            with mock.patch.dict(os.environ, {"PYTHONPATH": tmp, "PYTHONSAFEPATH": "1"}):
+                got = self.run_cli("RT-24")
+        self.assertEqual((got.returncode, got.stderr), (0, ""))
+        self.assertIn("RT-24 FAKE_PASS", got.stdout)
+
+    def test_diagnostics_never_forward_an_input_value(self) -> None:
+        marker = "private-marker"
+        got = self.run_cli("RT-24", "--json", "-", "--json", marker)
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (2, "", "unknown-eval\n"))
+
+        def leaves(impl, run):  # type: ignore[no-untyped-def]
+            raise SystemExit(marker)
+
+        with mock.patch("conformance.__main__.fixtures", lambda: {"RT-01": fixture(scenario=leaves)}):
+            code, out, err = self.in_process("RT-01", "--json", "-")
+        row = json.loads(out)["evals"][0]
+        self.assertEqual((code, row["status"], row["problems"][0]), (1, "FAIL", "real: scenario-error"))
+        self.assertNotIn(marker, out + err)
+
+
+    def in_process(self, *args: str) -> tuple:  # type: ignore[type-arg]
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            code = conformance_main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def run_script(self, script: str) -> subprocess.CompletedProcess:  # type: ignore[type-arg]
+        """The commands' real entry points, in a child with one thing broken or noisy."""
+        return subprocess.run([sys.executable, "-B", "-E", "-S", "-c", script], cwd=self.checkout, capture_output=True, text=True, encoding="utf-8",
+                              timeout=300, check=False)
+
+    def test_what_code_under_test_prints_never_reaches_the_console(self) -> None:
+        got = self.run_script("""
+import os, subprocess, sys
+from conformance import __main__ as command
+run = command.execute
+def noisy(fixture):
+    print("synthetic-marker", flush=True)
+    print("synthetic-marker", file=sys.stderr, flush=True)
+    os.write(1, b"synthetic-marker")
+    os.write(2, b"synthetic-marker")
+    subprocess.run([sys.executable, "-c", "print('synthetic-marker')"], check=True)
+    return run(fixture)
+command.execute = noisy
+sys.argv[1:] = ["RT-24", "--json", "-"]
+sys.exit(command.cli())
+""")
+        self.assertEqual(got.returncode, 0)
+        self.assertEqual(json.loads(got.stdout)["evals"][0]["status"], "FAKE_PASS")
+        self.assertIn("(fakes only, no live provider was called)", got.stderr)
+        self.assertNotIn("synthetic-marker", got.stdout + got.stderr)
+
+    def test_an_unexpected_error_prints_its_kind_only(self) -> None:
+        got = self.run_script("""
+import sys
+from conformance import __main__ as command
+def broken(fixture, result):
+    raise OSError(2, "gone", "/home/someone/synthetic-marker")
+command.report.entry = broken
+sys.argv[1:] = ["RT-24"]
+sys.exit(command.cli())
+""")
+        self.assertEqual((got.returncode, got.stderr), (2, "internal-error: FileNotFoundError\n"))
+        self.assertNotIn("synthetic-marker", got.stdout)
+
+    def test_an_unexpected_error_in_the_verify_command_prints_its_kind_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "r.json").write_text("{}", encoding="utf-8")
+            got = self.run_script(f"""
+import sys
+from conformance import report
+report.verify = None
+sys.argv[1:] = [{str(Path(tmp, "r.json"))!r}]
+sys.exit(report.cli())
+""")
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (2, "", "internal-error: TypeError\n"))
+
+    def test_the_verify_command_prints_nothing_the_checkout_said(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "r.json").write_text("{}", encoding="utf-8")
+            got = self.run_script(f"""
+import os, sys, warnings
+from conformance import report
+def noisy(*args):
+    print("synthetic-marker", flush=True)
+    os.write(1, b"synthetic-marker")
+    os.write(2, b"synthetic-marker")
+    warnings.warn("synthetic-marker")
+    raise type("synthetic-marker", (RuntimeError,), {{}})()
+report.verify = noisy
+sys.argv[1:] = [{str(Path(tmp, "r.json"))!r}]
+sys.exit(report.cli())
+""")
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (2, "", "internal-error: RuntimeError\n"))
+
+    def test_stderr_names_the_sha256_of_the_exact_stdout_bytes(self) -> None:
+        got = subprocess.run([sys.executable, "-B", "-E", "-S", "-m", "conformance", "RT-24", "--json", "-"], cwd=self.checkout, capture_output=True,
+                             timeout=300, check=False)
+        self.assertIn(f" file-sha256 {hashlib.sha256(got.stdout).hexdigest()}".encode(), got.stderr)
+
+    def test_a_release_run_and_a_release_check_need_the_isolation_flags_and_no_bytecode(self) -> None:
+        def start(flags: list, command: list, where: Path = self.checkout) -> tuple:  # type: ignore[type-arg]
+            got = subprocess.run([sys.executable, *flags, "-m", *command], cwd=where, capture_output=True, text=True, encoding="utf-8",
+                                 timeout=300, check=False)
+            return got.returncode, got.stdout, got.stderr
+
+        away = self.enterContext(tempfile.TemporaryDirectory())  # where a run without -B writes its bytecode
+        prefix = ["-X", f"pycache_prefix={away}"]
+        release = (["conformance", "--require-all", "--json", "-"], ["conformance.report", "--expected-sha256", "0" * 64, "absent.json"])
+        for flags in (["-B", "-E"], ["-B", "-S"], ["-E", "-S", *prefix], ["-B", "-E", "-S", *prefix]):
+            for command in release:
+                with self.subTest(flags=flags, command=command[0]):
+                    self.assertEqual(start(flags, command), (2, "", "release-run-needs-B-E-S\n"))
+        with tempfile.TemporaryDirectory() as tmp:  # without -B Python writes bytecode beside the source, so this runs in its own copy
+            clone = copy_checkout(Path(tmp, "clone"), self.checkout)
+            for command in release:
+                with self.subTest(flags="-E -S", command=command[0]):
+                    self.assertEqual(start(["-E", "-S"], command, clone), (2, "", "release-run-needs-B-E-S\n"))
+        cache = Path(self.checkout, "conformance", "__pycache__")
+        cache.mkdir()
+        self.addCleanup(shutil.rmtree, cache)
+        (cache / "planted.cpython-0.pyc").write_bytes(b"x")
+        for command in release:
+            with self.subTest(command=command[0]):
+                self.assertEqual(start(["-B", "-E", "-S"], command), (2, "", "bytecode-cache-present\n"))
+        # the plain check proves nothing about a run, so it needs neither
+        self.assertEqual(start(["-B"], ["conformance.report", "absent.json"]), (2, "", "cannot read the report: FileNotFoundError\n"))
+
+    def test_the_release_commands_run_as_written(self) -> None:
+        def command(*args: str) -> subprocess.CompletedProcess:  # type: ignore[type-arg]
+            return subprocess.run([sys.executable, "-B", "-E", "-S", "-m", *args], cwd=self.checkout, capture_output=True, timeout=600, check=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp, "r.json")
+            run = command("conformance", "--require-all", "--json", "-")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            out.write_bytes(run.stdout)
+            got = command("conformance.report", "--expected-sha256", hashlib.sha256(run.stdout).hexdigest(), str(out))
+            plain = command("conformance.report", str(out))
+        self.assertEqual([(g.returncode, g.stdout.splitlines(), g.stderr) for g in (got, plain)], [(0, [b"verified"], b""), (0, [b"consistent"], b"")])
 
     def test_one_eval_prints_its_line_and_exits_zero(self) -> None:
         got = self.run_cli("RT-24")
@@ -210,8 +491,7 @@ class CommandTests(unittest.TestCase):
 
     def test_an_unknown_eval_is_refused(self) -> None:
         got = self.run_cli("RT-99")
-        self.assertEqual((got.returncode, got.stdout), (2, ""))
-        self.assertIn("unknown eval: RT-99", got.stderr)
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (2, "", "unknown-eval\n"))
 
     def test_an_eval_with_no_fixture_is_not_run(self) -> None:
         with mock.patch("conformance.__main__.fixtures", lambda: {}), contextlib.redirect_stdout(io.StringIO()) as out:
@@ -219,101 +499,40 @@ class CommandTests(unittest.TestCase):
             required = conformance_main(["RT-01", "--require-all"])
         self.assertEqual((plain, required, out.getvalue().splitlines()[0]), (0, 1, "RT-01 NOT_RUN"))
 
-    def test_json_writes_a_report_bound_to_this_tree(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp, "report.json")
-            got = self.run_cli("RT-24", "--json", str(out))
-            self.assertEqual(got.returncode, 0, got.stderr)
-            doc = json.loads(out.read_text(encoding="utf-8"))
-        self.assertIn("RT-24 FAKE_PASS", got.stdout)
+    def test_json_prints_the_report_to_stdout_and_the_progress_to_stderr(self) -> None:
+        got = subprocess.run([sys.executable, "-B", "-E", "-S", "-m", "conformance", "RT-24", "--json", "-"], cwd=self.checkout, capture_output=True,
+                             timeout=300, check=False)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertNotIn(b"\r", got.stdout)  # the release record pins these bytes, so no platform may rewrite them
+        doc = json.loads(got.stdout.decode("ascii"))
+        self.assertIn(b"RT-24 FAKE_PASS", got.stderr)
         self.assertEqual([(e["eval_id"], e["status"]) for e in doc["evals"]], [("RT-24", "FAKE_PASS")])
         self.assertEqual((doc["arguments"], doc["exit"]), (["RT-24"], 0))
-        self.assertNotIn(Path(tmp).name, json.dumps(doc))
+        self.assertNotIn(self.checkout.parent.name, got.stdout.decode("ascii"))
         self.assertEqual(report.verify(doc, self.checkout), [])
 
-    def test_a_directory_name_is_never_a_report_path(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
-            root = Path(tmp).resolve() / "repo"
-            root.mkdir()
-            self.assertEqual([report.output_path(v, root) for v in ("", ".", "..", tmp)], [None, None, None, None])
-            self.assertEqual(report.output_path("r.json", root), Path(tmp).resolve() / "r.json")
 
-    def test_json_needs_a_path(self) -> None:
-        got = self.run_cli("RT-24", "--json")
-        self.assertEqual((got.returncode, got.stdout), (2, ""))
-        self.assertIn("--json needs a path", got.stderr)
-
-    # These two tests aim the command at files it must refuse, so they run in a scratch tree: against faulty code they must not touch the repository.
-    def test_json_does_not_take_a_flag_as_its_path(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp), mock.patch("conformance.__main__.ROOT", Path(tmp).resolve()), \
-                mock.patch("conformance.__main__.fixtures", lambda: {}), \
-                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
-            code = conformance_main(["--json", "--require-all"])
-            made = Path(tmp, "--require-all").exists()
-        self.assertEqual((code, out.getvalue(), made), (2, "", False))
-        self.assertIn("--json needs a path", err.getvalue())
-
-    def test_json_refuses_a_destination_inside_the_repository(self) -> None:
+    def test_json_takes_only_stdout_and_never_writes_a_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            for name in ("SPEC.md", "pkg/a.py", ".git/HEAD"):
-                Path(root, name).parent.mkdir(parents=True, exist_ok=True)
-                Path(root, name).write_bytes(b"keep")
-            before = report.tree(root)
-            for target in (root / "SPEC.md", root / "pkg" / "r.json", root / "r.json", root / ".git" / "HEAD", root / "generated", root):
-                with self.subTest(target.name), mock.patch("conformance.__main__.ROOT", root), mock.patch("conformance.__main__.fixtures", lambda: {}), \
-                        contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
-                    code = conformance_main(["RT-24", "--json", str(target)])
-                self.assertEqual((code, out.getvalue()), (2, ""))
-                self.assertIn("--json must name a new file outside the repository or under generated/", err.getvalue())
-            self.assertEqual((report.tree(root), Path(root, ".git/HEAD").read_bytes()), (before, b"keep"))
-            self.assertEqual(sorted(p.name for p in root.iterdir()), [".git", "SPEC.md", "pkg"])
+            keep = Path(tmp, "keep.json")
+            keep.write_bytes(b"keep")
+            for args in (["--json"], ["--json", str(keep)], ["--json", "--require-all"], ["--json", str(Path(tmp, "new.json"))]):
+                with self.subTest(args):
+                    self.assertEqual(self.in_process("RT-24", *args), (2, "", "report-stdout-required\n"))
+            self.assertEqual(([p.name for p in Path(tmp).iterdir()], keep.read_bytes()), (["keep.json"], b"keep"))
 
-    def test_the_output_rule_judges_the_real_repository(self) -> None:
-        for path, allowed in ((ROOT / "HIVESOS.md", False), (ROOT / "r.json", False), (ROOT / "generated", False), (ROOT, False),
-                              (ROOT / "generated" / "r.json", True), (ROOT.parent / "r.json", True)):
-            self.assertEqual(report.allowed_output(path), allowed, path.name)
-        other_case = Path(str(ROOT).swapcase(), "HIVESOS.md")
-        if other_case.exists():  # a case-insensitive file system: the same file under another spelling is still inside
-            self.assertFalse(report.allowed_output(other_case))
 
-    def test_the_output_rule_goes_by_identity_not_spelling(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp).resolve()
-            root = base / "repo"
-            (root / "generated").mkdir(parents=True)
-            try:
-                os.symlink(root, base / "alias")
-            except (OSError, NotImplementedError):
-                self.skipTest("symlinks are not available here")
-            self.assertFalse(report.allowed_output(base / "alias" / "SPEC.md", root))
-            self.assertTrue(report.allowed_output(base / "alias" / "generated" / "r.json", root))
-            self.assertTrue(report.allowed_output(base / "other.json", root))
 
-    def test_json_refuses_a_link_as_the_report(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp).resolve()
-            root = base / "repo"
-            (root / "generated").mkdir(parents=True)
-            victim = base / "keep"
-            victim.write_bytes(b"keep")
-            link = root / "generated" / "r.json"
-            try:
-                link.symlink_to(victim)
-            except (OSError, NotImplementedError):
-                self.skipTest("symlinks are not available here")
-            with mock.patch("conformance.__main__.ROOT", root), mock.patch("conformance.__main__.fixtures", lambda: {}), \
-                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
-                code = conformance_main(["RT-01", "--json", str(link)])
-            self.assertEqual((code, victim.read_bytes(), link.is_symlink()), (2, b"keep", True))
-            self.assertIn("--json must name a new file", err.getvalue())
+
+
 
     def test_a_report_that_cannot_be_written_exits_2_without_a_traceback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch("conformance.__main__.fixtures", lambda: {}), \
-                mock.patch("conformance.report.write", side_effect=PermissionError(13, "denied", str(Path(tmp, "r.json")))), \
-                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
-            code = conformance_main(["RT-01", "--json", str(Path(tmp, "r.json"))])
-        self.assertEqual((code, err.getvalue()), (2, "cannot write the report: PermissionError\n"))
+        for step in ("write", "flush"):
+            full = mock.Mock(**{f"{step}.side_effect": PermissionError(13, "denied", "/home/someone")})
+            with self.subTest(step), mock.patch("conformance.__main__.fixtures", lambda: {}), contextlib.redirect_stderr(io.StringIO()) as err:
+                code = conformance_main(["RT-01", "--json", "-"], full)
+                self.assertEqual((code, err.getvalue().splitlines()[-1]), (2, "cannot write the report: PermissionError"))
+                self.assertNotIn("someone", err.getvalue())
 
     def test_printed_problems_are_the_reports_fixed_codes(self) -> None:
         marker, secret = "/fixture/accounts/example-user/record", "sk-fake-0123456789"
@@ -322,34 +541,21 @@ class CommandTests(unittest.TestCase):
             run.ok(f"read {marker}", True)
             run.expect(marker, secret, "different")
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch("conformance.__main__.fixtures", lambda: {"RT-01": fixture(scenario=fail)}), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            code = conformance_main(["RT-01", "--json", str(Path(tmp, "r.json"))])
-            row = json.loads(Path(tmp, "r.json").read_text(encoding="utf-8"))["evals"][0]
+        with mock.patch("conformance.__main__.fixtures", lambda: {"RT-01": fixture(scenario=fail)}):
+            code, out, err = self.in_process("RT-01", "--json", "-")
+        row = json.loads(out)["evals"][0]
         self.assertEqual((code, row["check_names"], row["problems"]), (1, ["check-1"], ["real: check-failed"]))
-        self.assertIn("\n  real: check-failed\n", out.getvalue())
+        self.assertIn("\n  real: check-failed\n", err)
         for value in ("example-user", secret):
-            self.assertNotIn(value, out.getvalue())
-            self.assertNotIn(value, json.dumps(row))
-
-    def test_json_may_write_under_the_ignored_generated_directory(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch("conformance.__main__.ROOT", Path(tmp).resolve()), \
-                mock.patch("conformance.__main__.fixtures", lambda: {}), contextlib.redirect_stdout(io.StringIO()):
-            Path(tmp, "a.py").write_bytes(b"x = 1\n")
-            out = Path(tmp, "generated", "sub", "r.json")
-            code = conformance_main(["RT-24", "--json", str(out)])
-            doc = json.loads(out.read_text(encoding="utf-8"))
-            self.assertEqual((code, report.verify(doc, tmp)), (0, []))
-            self.assertEqual(doc["snapshot"]["files"], 1)
+            self.assertNotIn(value, out + err)
 
     def test_a_tree_that_changed_during_the_run_fails_the_command(self) -> None:
         trees = iter([{"sha256": "0" * 64, "files": 1}, {"sha256": "1" * 64, "files": 1}])
-        with tempfile.TemporaryDirectory() as tmp, mock.patch("conformance.report.tree", lambda root: next(trees)), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            code = conformance_main(["RT-24", "--json", str(Path(tmp, "r.json"))])
-            doc = json.loads(Path(tmp, "r.json").read_text(encoding="utf-8"))
+        with mock.patch("conformance.report.tree", lambda root: next(trees)), mock.patch("conformance.__main__.fixtures", lambda: {}):
+            code, out, err = self.in_process("RT-24", "--json", "-")
+        doc = json.loads(out)
         self.assertEqual((code, doc["problems"], doc["exit"]), (1, ["snapshot-changed-during-run"], 1))
-        self.assertIn("snapshot-changed-during-run", out.getvalue())
+        self.assertIn("snapshot-changed-during-run", err)
 
     def test_a_tree_that_cannot_be_bound_after_the_run_is_a_problem(self) -> None:
         trees = iter([{"sha256": "0" * 64, "files": 1}])
@@ -360,21 +566,16 @@ class CommandTests(unittest.TestCase):
             except StopIteration:
                 raise ValueError("cannot bind: x") from None
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch("conformance.report.tree", once), contextlib.redirect_stdout(io.StringIO()):
-            code = conformance_main(["RT-24", "--json", str(Path(tmp, "r.json"))])
-            doc = json.loads(Path(tmp, "r.json").read_text(encoding="utf-8"))
-        self.assertEqual((code, doc["problems"]), (1, ["snapshot-changed-during-run"]))
+        with mock.patch("conformance.report.tree", once), mock.patch("conformance.__main__.fixtures", lambda: {}):
+            code, out, _ = self.in_process("RT-24", "--json", "-")
+        self.assertEqual((code, json.loads(out)["problems"]), (1, ["snapshot-changed-during-run"]))
 
     def test_a_tree_that_cannot_be_bound_is_refused_before_the_run(self) -> None:
         def refuse(root):  # type: ignore[no-untyped-def]
             raise ValueError("cannot bind: venv/bin/python")
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch("conformance.report.tree", refuse), \
-                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
-            code = conformance_main(["RT-24", "--json", str(Path(tmp, "r.json"))])
-            written = Path(tmp, "r.json").exists()
-        self.assertEqual((code, written, out.getvalue()), (2, False, ""))
-        self.assertIn("cannot bind: venv/bin/python", err.getvalue())
+        with mock.patch("conformance.report.tree", refuse):
+            self.assertEqual(self.in_process("RT-24", "--json", "-"), (2, "", "snapshot-unbindable\n"))
 
 
 
@@ -390,6 +591,12 @@ def tree(files: dict) -> tempfile.TemporaryDirectory:  # type: ignore[type-arg]
     return tmp
 
 
+def save(doc: dict, path: Path) -> bytes:  # type: ignore[type-arg]
+    data = report.render(doc).encode("ascii")
+    path.write_bytes(data)
+    return data
+
+
 def sample(root: Path) -> dict:  # type: ignore[type-arg]
     fix = fixture()
     snap = report.tree(root)
@@ -402,6 +609,9 @@ class ReportTests(unittest.TestCase):
         self.tmp = tree({"a.py": b"x = 1\n", "pkg/b.py": b"y = 2\n", "tests/test_conformance.py": (ROOT / "tests/test_conformance.py").read_bytes()})
         self.root = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
+        registry = mock.patch("conformance.report.fixtures", lambda: {"RT-01": fixture()})  # verify judges rows against this registry
+        registry.start()
+        self.addCleanup(registry.stop)
 
     def test_a_report_holds_each_eval_its_logs_the_host_and_the_snapshot(self) -> None:
         doc = sample(self.root)
@@ -437,6 +647,10 @@ class ReportTests(unittest.TestCase):
                                            "control-not-detected: control-2", "control-crashed: control-1", "control-timed-out: control-2", "unknown-problem"])
         self.assertEqual((got["controls"], got["check_names"]), (["control-1"], ["check-1"]))
 
+    def test_a_problem_that_only_looks_known_is_unknown(self) -> None:
+        result = Result("RT-01", "FAIL", 0, (), ("no-checks: sk-fake-1", "control-crashed: not-a-planted-fault", "control-crashed", "realx: y"))
+        self.assertEqual(report.entry(fixture(), result)["problems"], ["unknown-problem"] * 4)
+
     def test_the_report_hash_covers_every_field(self) -> None:
         doc = sample(self.root)
         doc["evals"][1]["status"] = "FAKE_PASS"
@@ -468,6 +682,21 @@ class ReportTests(unittest.TestCase):
             path.write_bytes(b"z")
         self.assertEqual(report.tree(self.root), before)
 
+    def test_bytecode_counts_only_outside_the_ignored_directories(self) -> None:
+        for name, found in ((".venv/lib/x.pyc", False), ("pkg/stray.pyc", True), ("pkg/__pycache__/b.cpython-0.pyc", True)):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_bytes(b"x")
+            with self.subTest(name):
+                self.assertEqual(report.bytecode(self.root), found)
+
+    def test_a_linked_bytecode_directory_counts_as_bytecode(self) -> None:
+        elsewhere = self.enterContext(tempfile.TemporaryDirectory())
+        try:
+            (self.root / "pkg" / "__pycache__").symlink_to(elsewhere, target_is_directory=True)
+        except OSError:
+            self.skipTest("this account cannot make symlinks")
+        self.assertTrue(report.bytecode(self.root))
+
     def test_a_tree_that_changed_during_the_run_is_a_problem(self) -> None:
         fix = fixture()
         before = report.tree(self.root)
@@ -483,44 +712,11 @@ class ReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "link.py"):
             report.tree(self.root)
 
-    def test_write_gives_lf_json_that_reads_back_identically(self) -> None:
-        doc = sample(self.root)
-        out = Path(self.tmp.name, "out", "report.json")
-        out.parent.mkdir()
-        report.write(doc, out)
-        data = out.read_bytes()
-        self.assertNotIn(b"\r", data)
-        self.assertEqual(json.loads(data.decode("utf-8")), doc)
-        self.assertEqual(sorted(p.name for p in out.parent.iterdir()), ["report.json"])
-
-    def test_write_never_follows_a_planted_temporary_file(self) -> None:
-        doc = sample(self.root)
-        victim = self.root / "victim.txt"
-        victim.write_bytes(b"keep")
-        try:
-            os.symlink(victim, self.root / "r.json.tmp")
-        except (OSError, NotImplementedError):
-            self.skipTest("symlinks are not available here")
-        report.write(doc, self.root / "r.json")
-        self.assertEqual((victim.read_bytes(), json.loads((self.root / "r.json").read_text(encoding="utf-8"))), (b"keep", doc))
-
-    def test_write_creates_the_directory_and_leaves_no_temporary_file(self) -> None:
-        out = self.root / "generated" / "deep" / "r.json"
-        report.write(sample(self.root), out)
-        self.assertEqual(sorted(p.name for p in out.parent.iterdir()), ["r.json"])
-
-    def test_a_failed_write_leaves_no_temporary_file(self) -> None:
-        out = self.root / "out" / "r.json"
-        with mock.patch("conformance.report.os.replace", side_effect=OSError("disk full")), self.assertRaisesRegex(OSError, "disk full"):
-            report.write(sample(self.root), out)
-        self.assertEqual(list(out.parent.iterdir()), [])
-
-    def test_write_refuses_a_value_with_no_single_json_form_and_writes_nothing(self) -> None:
-        out = self.root / "out" / "r.json"
-        out.parent.mkdir()
-        with self.assertRaises(ValueError):
-            report.write({"x": 0.5}, out)
-        self.assertEqual(list(out.parent.iterdir()), [])
+    def test_the_rendered_report_is_ascii_lf_json_that_reads_back_identically(self) -> None:
+        doc = report.seal({"title": "caf\u00e9"})
+        text = report.render(doc)
+        self.assertEqual((text.isascii(), "\r" in text, text.endswith("}\n")), (True, False, True))
+        self.assertEqual(json.loads(text), doc)
 
     def test_a_report_that_is_not_one_is_rejected(self) -> None:
         self.assertEqual(report.verify({"format": "other"}, self.root), ["not-a-report"])
@@ -549,6 +745,12 @@ class ReportTests(unittest.TestCase):
         for doc in (report.seal(missing), self.resealed(evals=[1]), self.resealed(problems="x"), self.resealed(problems=[1])):
             self.assertEqual(report.verify(doc, self.root), ["malformed"])
 
+    def test_a_time_stamp_must_be_a_real_date(self) -> None:
+        for when in ("2026-13-45T25:61:61Z", "2026-02-29T00:00:00Z", "2026-1-6T9:0:0Z"):  # the last one parses, but is not as written
+            with self.subTest(when):
+                self.assertEqual(report.verify(self.resealed(generated_at=when), self.root), ["malformed"])
+        self.assertEqual(report.verify(self.resealed(generated_at="2024-02-29T23:59:59Z"), self.root), [])
+
     def test_an_exit_status_that_does_not_follow_is_rejected(self) -> None:
         self.assertEqual(report.verify(self.resealed(exit=1), self.root), ["exit-mismatch"])
 
@@ -568,6 +770,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report.verify(doc, self.root), ["snapshot-unbindable"])
 
     def test_a_report_must_cover_exactly_the_evals_it_was_asked_for(self) -> None:
+        self.enterContext(mock.patch("conformance.report.fixtures", lambda: {}))  # every row here is an eval with no fixture
         snap = report.tree(self.root)
         cases = (([], ["--require-all"]), ([report.not_run("RT-01")], ["RT-01", "RT-02"]), ([report.not_run("RT-02"), report.not_run("RT-01")], ["RT-01", "RT-02"]),
                  ([report.not_run("RT-01")], ["RT-01", "--json"]), ([report.not_run("RT-99")], ["RT-99"]))
@@ -586,7 +789,13 @@ class ReportTests(unittest.TestCase):
                     {**first, "controls": []}, {**first, "check_names": ["check-1"]}, {**first, "check_names": ["x", "y"]},
                     {**first, "source": {**first["source"], "sha256": "0" * 64}}, {**first, "source": {**first["source"], "path": "pkg/b.py"}},
                     {**first, "status": "FAIL"}, {"eval_id": "RT-01", "status": "NOT_RUN", "problems": []}, {**first, "checks": True}, {**first, "checks": True, "check_names": ["check-1"]},
-                    {**first, "status": "FAIL", "checks": -1, "check_names": [], "problems": ["real: check-failed"]})
+                    {**first, "status": "FAIL", "checks": -1, "check_names": [], "problems": ["real: check-failed"]},
+                    # a resealer forging evidence or carrying free text
+                    {**first, "source": {"path": "absent.py"}}, {**first, "source": {"path": "pkg/b.py", "sha256": hashlib.sha256(b"y = 2\n").hexdigest()}},
+                    {**first, "source": {**first["source"], "note": "x"}}, {**first, "log": "sk-fake-0123"}, {**first, "title": "/home/someone"},
+                    {**first, "status": "FAIL", "problems": ["real: got /home/someone"]}, {**first, "controls": ["/home/someone"]},
+                    {**first, "status": "FAIL", "controls": ["control-2"], "problems": ["real: check-failed"]}, {**first, "checks": 10 ** 12},
+                    report.not_run("RT-01"))
         for bad in bad_rows:
             with self.subTest(bad):
                 counts = report.tally([bad, second])
@@ -594,10 +803,162 @@ class ReportTests(unittest.TestCase):
                                                              exit=report.exit_status(counts, ["RT-01", "RT-02"], [])), self.root), ["fixture-evidence-mismatch"])
 
     def test_counts_and_exit_must_have_their_shape(self) -> None:
-        for change in ({"counts": {"FAKE_PASS": 1, "FAIL": 0}}, {"counts": [1]}, {"exit": "0"}, {"version": True}, {"arguments": "RT-01"}):
+        for change in ({"counts": {"FAKE_PASS": 1, "FAIL": 0}}, {"counts": [1]}, {"exit": "0"}, {"version": True}, {"arguments": "RT-01"},
+                       {"log": "x"}, {"host": {"system": "x", "node": "someone"}}, {"host": {"system": 1, "release": "", "machine": "", "python": ""}},
+                       {"generated_at": 1}, {"problems": ["/home/someone"], "exit": 1}):
             with self.subTest(change):
                 self.assertEqual(report.verify(self.resealed(**change), self.root), ["malformed"])
 
+    def test_verify_reports_a_name_it_cannot_frame(self) -> None:
+        doc = sample(self.root)
+        try:
+            (self.root / os.fsdecode(b"\xff.py")).write_bytes(b"")
+        except (OSError, ValueError):
+            self.skipTest("this file system only takes UTF-8 names")
+        self.assertEqual(report.verify(doc, self.root), ["snapshot-unbindable"])
+
+    def test_the_verify_command_prints_codes_and_exits_by_them(self) -> None:
+        away = Path(self.enterContext(tempfile.TemporaryDirectory()))  # outside the tree the reports are bound to
+        good, bad, junk = away / "good.json", away / "bad.json", away / "junk.json"
+        save(sample(self.root), good)
+        save(self.resealed(exit=1), bad)
+        junk.write_text("{", encoding="utf-8")
+        got = []
+        for args in ([str(good)], [str(bad)], [str(junk)], [str(away / "none.json")], [], [str(good), str(bad)], ["--expected-sha256", "x"],
+                     ["--other", "x", str(good)]):
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                got.append((report.main(args, self.root), out.getvalue(), err.getvalue()))
+        usage = (2, "", "usage: python3 -m conformance.report [--expected-sha256 DIGEST] PATH\n")
+        self.assertEqual(got, [(0, "consistent\n", ""), (1, "exit-mismatch\n", ""), (2, "", "cannot read the report: ValueError\n"),
+                               (2, "", "cannot read the report: FileNotFoundError\n"), usage, usage, usage, usage])
+
+    def complete(self) -> tuple:  # type: ignore[type-arg]
+        """A registry with a fixture for every eval, and the report of a full passing run on it."""
+        known = {e: fixture(eval_id=e) for e in EVAL_IDS}
+        self.enterContext(mock.patch("conformance.report.fixtures", lambda: known))
+        snap = report.tree(self.root)
+        rows = [report.entry(f, execute(f)) for f in known.values()]
+        return rows, report.build(rows, snapshot=snap, after=snap, arguments=["--require-all"], when=WHEN)
+
+    def release(self, data: bytes, digest: str) -> tuple:  # type: ignore[type-arg]
+        path = Path(self.enterContext(tempfile.TemporaryDirectory()), "r.json")
+        path.write_bytes(data)
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            code = report.main(["--expected-sha256", digest, str(path)], self.root)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_release_check_takes_only_the_exact_pinned_file(self) -> None:
+        rows, doc = self.complete()
+        data = report.render(doc).encode("ascii")
+        pin = hashlib.sha256(data).hexdigest()
+        self.assertEqual(self.release(data, pin), (0, "verified\n", ""))
+        self.assertEqual(self.release(data, pin.upper()), (0, "verified\n", ""))  # Windows hash tools print upper case
+        more = {**rows[0], "checks": 3, "check_names": ["check-1", "check-2", "check-3"]}
+        body = {k: v for k, v in doc.items() if k != "report_sha256"}
+        forged = report.seal({**body, "evals": [more, *rows[1:]]})
+        self.assertEqual(report.verify(forged, self.root), [])  # consistent, so only the pin can tell
+        for changed in (report.render(forged).encode("ascii"), data + b" "):
+            self.assertEqual(self.release(changed, pin), (1, "release-evidence-mismatch\n", ""))
+
+    def test_the_release_check_takes_only_a_complete_passing_run(self) -> None:
+        rows, doc = self.complete()
+        body = {k: v for k, v in doc.items() if k != "report_sha256"}
+        failed = [{**rows[0], "status": "FAIL", "checks": 0, "check_names": [], "problems": ["real: check-failed", "no-checks"]}, *rows[1:]]
+        for name, change, want in (("a failed eval", {"evals": failed, "counts": report.tally(failed), "exit": 1}, "release-evals-incomplete"),
+                                   ("no --require-all", {"arguments": []}, "release-evals-incomplete"),
+                                   ("inconsistent", {"exit": 1}, "exit-mismatch")):
+            data = report.render(report.seal({**body, **change})).encode("ascii")
+            with self.subTest(name):
+                self.assertEqual(self.release(data, hashlib.sha256(data).hexdigest()), (1, want + "\n", ""))
+        other = b"{}"
+        self.assertEqual(self.release(other, hashlib.sha256(other).hexdigest()), (1, "not-a-report\n", ""))
+        junk = b"\xff"
+        self.assertEqual(self.release(junk, hashlib.sha256(junk).hexdigest()), (2, "", "cannot read the report: UnicodeDecodeError\n"))
+
+    def judged(self, row: dict) -> list:  # type: ignore[type-arg]
+        second = report.not_run("RT-02")
+        counts = report.tally([row, second])
+        return report.verify(self.resealed(evals=[row, second], counts=counts, exit=report.exit_status(counts, ["RT-01", "RT-02"], [])), self.root)
+
+    def test_a_row_status_must_follow_its_problems(self) -> None:
+        first = sample(self.root)["evals"][0]
+        nothing = {**first, "checks": 0, "check_names": [], "controls": []}
+        bad = ({**first, "status": "NOT_RUN", "problems": ["real: check-failed"]},  # a failed check relabelled
+               {**first, "status": "FAIL", "controls": [], "problems": ["control-timed-out: control-1"]},  # only a time limit
+               {**first, "status": "FAIL", "problems": ["control-not-detected: control-1"]},  # a fault both caught and missed
+               {**first, "status": "FAIL", "controls": [], "problems": ["real: check-failed"]},  # a fault left out
+               {**first, "status": "FAIL", "problems": ["real: check-failed", "no-checks"]},  # two checks counted
+               {**nothing, "status": "FAIL", "controls": ["control-1"], "problems": ["real: check-failed"]},  # no checks, not said
+               {**first, "status": "FAIL", "problems": ["no-negative-control"]},  # it has one
+               {**nothing, "status": "FAIL", "problems": ["real: timeout"]},  # nothing completed failed
+               {**nothing, "status": "NOT_RUN", "problems": ["real: check-failed", "real: timeout"]},  # something did
+               {**nothing, "status": "FAIL", "problems": ["real: timeout", "real: check-failed"]},  # the time limit ends a run
+               {**first, "status": "NOT_RUN", "controls": [], "problems": ["real: timeout"]},  # a stopped run counts no check
+               {**nothing, "status": "NOT_RUN", "controls": ["control-1"], "problems": ["real: timeout"]},  # nor tries a fault
+               {**nothing, "status": "FAIL", "problems": ["/home/someone", "real: timeout"]})  # and carries only its codes
+        for row in bad:
+            with self.subTest(row):
+                self.assertEqual(self.judged(row), ["fixture-evidence-mismatch"])
+
+    def test_caught_faults_are_listed_in_the_order_they_are_tried(self) -> None:
+        wrong = variant(REAL, double=lambda x: x + 2)
+        fix = fixture(sabotage={"a": wrong, "b": wrong})
+        with mock.patch("conformance.report.fixtures", lambda: {"RT-01": fix}):
+            row = report.entry(fix, execute(fix))
+            self.assertEqual((self.judged(row), self.judged({**row, "controls": row["controls"][::-1]})), ([], ["fixture-evidence-mismatch"]))
+
+    def test_every_row_the_runner_can_give_verifies(self) -> None:
+        stop = threading.Event()
+        self.addCleanup(stop.set)
+
+        def hang(x):  # type: ignore[no-untyped-def]
+            stop.wait()
+            return x * 2
+
+        def fail_then_hang(impl, run):  # type: ignore[no-untyped-def]
+            run.ok("no", False)
+            impl.double(1)
+            stop.wait()
+
+        wrong = variant(REAL, double=lambda x: x + 2)
+        cases = {"pass": fixture(), "real fails": fixture(impl=wrong), "no checks": fixture(scenario=lambda impl, run: None),
+                 "no control": fixture(sabotage={}), "control missed": fixture(sabotage={"same": REAL}),
+                 "control crashes": fixture(sabotage={"raises": variant(REAL, double=None)}),
+                 "control hangs": fixture(sabotage={"hangs": variant(REAL, double=hang), "adds": wrong}),
+                 "real hangs": fixture(impl=variant(REAL, double=hang)), "fails then hangs": fixture(scenario=fail_then_hang),
+                 "exits": fixture(scenario=lambda impl, run: sys.exit(0))}
+        for name, fix in cases.items():
+            with self.subTest(name), mock.patch("conformance.report.fixtures", lambda: {"RT-01": fix}):
+                self.assertEqual(self.judged(report.entry(fix, execute(fix, timeout=0.5))), [])
+
+    def test_free_text_in_the_stamp_the_host_or_the_snapshot_is_malformed(self) -> None:
+        doc = sample(self.root)
+        host = doc["host"]
+        for change in ({"generated_at": "/home/someone"}, {"generated_at": WHEN + " sk-fake-0123"},
+                       {"host": {**host, "release": "6.8.1-sk-fake-0123"}}, {"host": {**host, "machine": "sk-fake-0123"}},
+                       {"host": {**host, "system": "someone"}}, {"host": {**host, "python": "3.13.0 someone"}}, {"host": {"system": "Linux"}},
+                       {"snapshot": {**doc["snapshot"], "files": True}}, {"snapshot": "x"}):
+            with self.subTest(change):
+                self.assertEqual(report.verify(self.resealed(**change), self.root), ["malformed"])
+
+    def test_the_host_the_report_carries_holds_no_free_text(self) -> None:
+        for raw, want in (({"system": "Linux", "release": "6.19.8-200.fc44.x86_64", "machine": "x86_64", "python": "3.13.1"},
+                           {"system": "Linux", "release": "6.19.8", "machine": "x86_64", "python": "3.13.1"}),
+                          ({"system": "someone", "release": "someone's build", "machine": "someone", "python": "3.15.2"},
+                           {"system": "unknown", "release": "unknown", "machine": "unknown", "python": "3.15.2"})):
+            with self.subTest(raw["system"]), mock.patch("conformance.report._host", lambda: dict(raw)):
+                doc = sample(self.root)
+                self.assertEqual((doc["host"], report.verify(doc, self.root)), (want, []))
+
+    def test_a_report_file_that_hides_a_value_or_nests_too_deep_is_unreadable(self) -> None:
+        away = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        save(sample(self.root), away / "good.json")
+        twice = (away / "good.json").read_text(encoding="utf-8").replace('"host": {', '"host": "sk-fake-0123",\n  "host": {', 1)
+        for name, text, kind in (("twice.json", twice, "ValueError"), ("deep.json", "[" * 200000 + "]" * 200000, "RecursionError")):
+            (away / name).write_text(text, encoding="utf-8")
+            with self.subTest(name), contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(report.main([str(away / name)], self.root), 2)
+                self.assertEqual((out.getvalue(), err.getvalue()), ("", f"cannot read the report: {kind}\n"))
 
 
 if __name__ == "__main__":
